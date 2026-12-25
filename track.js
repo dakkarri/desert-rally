@@ -4,30 +4,27 @@ import * as THREE from './three.module.js';
 import { mergeGeometries } from './BufferGeometryUtils.js';
 import { fbm2, clamp, smoothstep, mulberry32 } from './util.js';
 import { bannerTexture, crowdTexture } from './textures.js';
+import { createRoute } from './route.js';
+import { STAGES } from './stages.js';
 
-export const STAGE_LENGTH = 5200;      // metres, z from 0 to STAGE_LENGTH
-export const ROAD_HALF = 9;            // half road width
-export const CORRIDOR = 300;           // half width of the detailed terrain strip
-export const Z_START = -220;           // terrain/road extend behind the start line
+// The active stage. Route shape (corners, hills, crests) comes from stage data in
+// stages.js, sampled once here so every system reads the same numbers.
+export const ACTIVE_STAGE = STAGES[0];
+export const route = createRoute(ACTIVE_STAGE.route);
+
+export const STAGE_LENGTH = route.length;   // metres, z from 0 to STAGE_LENGTH
+export const ROAD_HALF = 9;                // half road width
+export const CORRIDOR = 300;               // half width of the detailed terrain strip
+export const Z_START = -220;               // terrain/road extend behind the start line
 export const Z_END = STAGE_LENGTH + 300;
 
-// Road centre line: x as a smooth function of z (z is monotonic => cheap lookups)
-export function centreX(z) {
-  return (
-    78 * Math.sin(z * 0.00115) +
-    34 * Math.sin(z * 0.0031 + 1.3) +
-    14 * Math.sin(z * 0.0077 + 0.6) +
-    6 * Math.sin(z * 0.0151 + 2.1)
-  );
-}
-export function roadY(z) {
-  return 7 * Math.sin(z * 0.00085 + 0.4) + 3.2 * Math.sin(z * 0.0023 + 2.0);
-}
-export function roadHeading(z) {
-  const dz = 2;
-  const dx = centreX(z + dz) - centreX(z - dz);
-  return Math.atan2(dx, dz * 2);
-}
+// Road centre line, heading, elevation and curvature all come from the sampled route.
+export const centreX = (z) => route.centreX(z);
+export const roadY = (z) => route.elevation(z);
+export const roadHeading = (z) => route.heading(z);
+export const roadCurvature = (z) => route.curvature(z);
+export const zoneAt = (z) => route.zoneAt(z);
+
 export function lateralOffset(x, z) { return x - centreX(z); }
 
 function duneHeight(x, z, d) {
@@ -50,11 +47,6 @@ export function groundY(x, z) {
   return base + k * dunes + rough * 0.5 * fbm2(x * 0.12, z * 0.12, 5, 2) + berm + 0.12;
 }
 
-// signed curvature (rad/m); positive = road bends toward +x
-export function roadCurvature(z) {
-  const dz = 12;
-  return (roadHeading(z + dz) - roadHeading(z - dz)) / (dz * 2);
-}
 
 // ---------------------------------------------------------------- shared material
 // Sand everywhere, rock on steep faces: one extra texture fetch blended by a
@@ -135,7 +127,7 @@ function stripGeometry({ zFrom, zTo, step = 5, cols = 6, off0, off1, yOffset = 0
 }
 
 // ---------------------------------------------------------------- terrain ring
-function buildTerrainRing({ xFrom, xTo, zFrom, zTo, segX, segZ, mat, palette }) {
+function buildTerrainRing({ xFrom, xTo, zFrom, zTo, segX, segZ, mat, palette, followRoad = true }) {
   const geo = new THREE.PlaneGeometry(xTo - xFrom, zTo - zFrom, segX, segZ);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;
@@ -146,16 +138,18 @@ function buildTerrainRing({ xFrom, xTo, zFrom, zTo, segX, segZ, mat, palette }) 
   const xMid = (xFrom + xTo) / 2, zMid = (zFrom + zTo) / 2;
   const heights = new Float32Array(n);
   for (let i = 0; i < n; i++) {
-    const x = pos.getX(i) + xMid;
+    const lat = pos.getX(i) + xMid;          // offset from the road centre line
     const z = pos.getZ(i) + zMid;
+    // the strip follows the road, so a route that wanders never leaves the terrain
+    const x = followRoad ? centreX(z) + lat : lat;
     pos.setX(i, x);
     pos.setZ(i, z);
-    const d = Math.abs(lateralOffset(x, z));
+    const d = Math.abs(lat);
     let y = groundY(x, z);
     if (d < ROAD_HALF + 1.5) y -= 0.14;             // sink the terrain under the road ribbon
     pos.setY(i, y);
     heights[i] = y;
-    uv.setXY(i, x / 7, z / 7);
+    uv.setXY(i, lat / 7, z / 7);
   }
   geo.computeVertexNormals();
   const nrm = geo.attributes.normal;
@@ -163,7 +157,7 @@ function buildTerrainRing({ xFrom, xTo, zFrom, zTo, segX, segZ, mat, palette }) 
   const tmp = new THREE.Color();
   for (let i = 0; i < n; i++) {
     const x = pos.getX(i), z = pos.getZ(i), y = heights[i];
-    const d = Math.abs(lateralOffset(x, z));
+    const d = Math.abs(followRoad ? x - centreX(z) : lateralOffset(x, z));
     const slope = 1 - Math.min(1, Math.abs(nrm.getY(i)));      // 0 flat .. 1 vertical
     const grain = 0.94 + 0.12 * fbm2(x * 0.22, z * 0.22, 12, 3);
     const dune = clamp((y - roadY(z)) / 26, 0, 1);
