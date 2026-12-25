@@ -1,14 +1,15 @@
 // Desert Rally 3D - main game loop.
 import * as THREE from './three.module.js';
 import { buildTrack, groundY, centreX, lateralOffset, STAGE_LENGTH, roadHeading } from './track.js';
-import { buildSky, buildLights, buildScenery, Dust, SUN_DIR } from './scenery.js';
-import { Car } from './car.js';
+import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment } from './scenery.js';
+import { Car, loadCarAssets } from './car.js';
 import { aiInput } from './ai.js';
 import { Hud } from './hud.js';
 import { clamp, damp, lerp, wrapAngle } from './util.js';
 import { GameAudio } from './audio.js';
 import { MusicPlayer, parseMusicLink } from './embeds.js';
 import { createFlare, createStreaks } from './effects.js';
+import { PostFX } from './postfx.js';
 
 const FINISH_Z = STAGE_LENGTH - 20;
 
@@ -23,7 +24,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0xecbb8c, 200, 700);
+scene.fog = new THREE.Fog(0xd6a173, 230, 780);
 
 const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.4, 4000);
 
@@ -35,9 +36,19 @@ const music = new MusicPlayer(document.getElementById('playerHost'));
 
 const sky = buildSky(scene);
 const lights = buildLights(scene);
+// cool fill that follows the chase camera and only lights the cars (layer 1),
+// so the paint keeps a readable shape even when the sun is behind the car
+const carFill = new THREE.DirectionalLight(0x9fc2e8, 0.6);
+carFill.layers.set(1);
+scene.add(carFill);
+scene.add(carFill.target);
+const postfx = new PostFX(renderer, scene, camera);
+postfx.setSize(window.innerWidth, window.innerHeight);
 const trackMeshes = buildTrack(scene);
 buildScenery(scene);
-const dust = new Dust(scene, 900);
+const dust = new Dust(scene, 1600);
+const envMap = buildEnvironment(renderer, sky);
+scene.environment = envMap;
 
 // ---------- cars ----------
 const PLAYER_COLOR = 0x27a99c;   // teal, like the reference buggy
@@ -64,6 +75,11 @@ const opponents = START_SLOTS.map((slot, i) => {
   return car;
 });
 const cars = [player, ...opponents];
+
+loadCarAssets().then((tpl) => {
+  if (!tpl) return;
+  for (const c of cars) c.attachModel();
+});
 
 // ---------- hud / state ----------
 const hud = new Hud();
@@ -191,6 +207,7 @@ function resolveCollisions() {
           player.speed *= 0.985;
           hud.message('احترس!', 600);
           audio.impact(0.5 + Math.min(0.5, rel / 20));
+          camShake = Math.max(camShake, 0.18 + Math.min(0.45, rel / 26));
         }
         a.speed *= 0.995; b.speed *= 0.995;
       }
@@ -206,8 +223,8 @@ let camShake = 0;
 
 function updateCamera(dt) {
   const speedT = clamp(player.speed / 72, 0, 1.3);
-  const back = 8.6 + speedT * 1.9;
-  const height = 3.9 + speedT * 0.9;
+  const back = 6.6 + speedT * 1.0;
+  const height = 2.85 + speedT * 0.55;
   const fx = Math.sin(player.heading), fz = Math.cos(player.heading);
   tmpV.set(player.pos.x - fx * back, player.pos.y + height, player.pos.z - fz * back);
   // keep the camera above the ground
@@ -219,20 +236,25 @@ function updateCamera(dt) {
   camPos.z = damp(camPos.z, tmpV.z, lambda, dt);
   camera.position.copy(camPos);
 
-  camLook.set(player.pos.x + fx * 22, player.pos.y + 2.3, player.pos.z + fz * 22);
-  if (camShake > 0.001) {
-    camLook.x += (Math.random() - 0.5) * camShake;
-    camLook.y += (Math.random() - 0.5) * camShake;
+  camLook.set(player.pos.x + fx * 17, player.pos.y + 1.65, player.pos.z + fz * 17);
+  const jitter = camShake * 1.6 + speedT * speedT * 0.055;
+  if (jitter > 0.001) {
+    camLook.x += (Math.random() - 0.5) * jitter;
+    camLook.y += (Math.random() - 0.5) * jitter;
     camShake *= 0.9;
   }
   camera.lookAt(camLook);
-  camera.rotation.z += -player.steer * 0.035 * clamp(player.speed / 60, 0, 1);
-  const fov = 66 + speedT * 14 + (player.nitroActive ? 4 : 0);
+  camera.rotation.z += -player.steer * 0.05 * clamp(player.speed / 60, 0, 1)
+    + player.roll * 0.35;
+  const fov = 65 + speedT * 16 + (player.nitroActive ? 5 : 0);
   if (Math.abs(camera.fov - fov) > 0.05) {
     camera.fov = damp(camera.fov, fov, 3, dt);
     camera.updateProjectionMatrix();
   }
   sky.position.copy(camera.position);
+  carFill.position.copy(camera.position);
+  carFill.target.position.copy(player.pos);
+  carFill.target.updateMatrixWorld();
 }
 
 // ---------- loop ----------
@@ -309,6 +331,7 @@ function step(dt) {
   lights.sun.target.position.set(player.pos.x, player.pos.y, player.pos.z);
 
   dust.update(dt);
+  if (sky.userData && sky.userData.uniforms) sky.userData.uniforms.time.value += dt;
   if (DEBUG_CAM === 'top') {
     camera.position.set(player.pos.x, player.pos.y + 90, player.pos.z - 70);
     camera.lookAt(player.pos.x, player.pos.y, player.pos.z + 40);
@@ -324,7 +347,7 @@ function tick(now) {
   if (FIXED_DT) dt = FIXED_DT;
   if (FREEZE) dt = 0;
   step(dt);
-  renderer.render(scene, camera);
+  postfx.render(dt, { speed: player.kmh, nitro: player.nitroActive });
   camera.getWorldDirection(camForward);
   flare.render(renderer, camera, SUN_DIR, clamp(camForward.dot(SUN_DIR), 0, 1) * 1.2);
 
@@ -342,8 +365,13 @@ function tick(now) {
   if (fpsTime > 2) {
     const fps = frames / fpsTime;
     const pr = renderer.getPixelRatio();
-    if (fps < 40 && pr > 1) renderer.setPixelRatio(Math.max(1, pr - 0.15));
-    else if (fps > 58 && pr < Math.min(window.devicePixelRatio || 1, 1.5)) renderer.setPixelRatio(Math.min(pr + 0.1, 1.5));
+    if (FORCE_Q != null) { /* quality pinned for render checks */ }
+    else if (fps < 40) {
+      if (postfx.level > 1) setQuality(postfx.level - 1);
+      else if (pr > 1) renderer.setPixelRatio(Math.max(1, pr - 0.15));
+    } else if (fps > 58 && pr < Math.min(window.devicePixelRatio || 1, 1.5)) {
+      renderer.setPixelRatio(Math.min(pr + 0.1, 1.5));
+    }
     frames = 0; fpsTime = 0;
   }
 }
@@ -352,7 +380,20 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  postfx.setSize(window.innerWidth, window.innerHeight);
 });
+
+// ---------- graphics quality ----------
+function setQuality(level) {
+  level = clamp(Math.round(level), 0, 3);
+  postfx.setLevel(level);
+  dust.setIntensity(level === 0 ? 0.5 : (level === 1 ? 0.7 : 1));
+  const sel = document.getElementById('qualitySel');
+  if (sel && parseInt(sel.value, 10) !== level) sel.value = String(level);
+}
+const FORCE_Q = new URLSearchParams(location.search).has('q')
+  ? parseInt(new URLSearchParams(location.search).get('q'), 10) : null;
+setQuality(FORCE_Q != null ? FORCE_Q : 2);
 
 // ---------- audio + settings ----------
 const initAudio = () => { audio.init(); };
@@ -416,6 +457,8 @@ if (settingsEl) {
 
   musicVolEl.addEventListener('input', () => music.setVolume(parseInt(musicVolEl.value, 10) / 100));
   sfxToggle.addEventListener('change', () => { audio.init(); audio.setSfx(sfxToggle.checked); });
+  const qualitySel = document.getElementById('qualitySel');
+  if (qualitySel) qualitySel.addEventListener('change', () => setQuality(parseInt(qualitySel.value, 10)));
   sfxVolEl.addEventListener('input', () => { audio.init(); audio.setSfxVol(parseInt(sfxVolEl.value, 10) / 100); });
 }
 if (settingsEl && new URLSearchParams(location.search).has('settings')) { settingsEl.classList.remove('hidden'); }

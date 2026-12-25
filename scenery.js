@@ -5,41 +5,104 @@ import { mulberry32, clamp } from './util.js';
 
 export const SUN_DIR = new THREE.Vector3(-0.62, 0.30, 0.72).normalize();
 
-export function buildSky(scene) {
-  const uniforms = {
-    topColor: { value: new THREE.Color(0x3f6d9c) },
-    midColor: { value: new THREE.Color(0xd9a878) },
-    horizonColor: { value: new THREE.Color(0xf6c489) },
+const SKY_FRAG = `
+  uniform vec3 topColor, midColor, horizonColor, groundColor, sunColor, sunDir;
+  uniform float time, cloudAmount;
+  varying vec3 vDir;
+
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+  }
+  float fbm(vec2 p) {
+    float v = 0.0, a = 0.5;
+    for (int i = 0; i < 4; i++) { v += a * vnoise(p); p *= 2.03; a *= 0.5; }
+    return v;
+  }
+
+  void main() {
+    vec3 d = normalize(vDir);
+    float h = d.y;
+    vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.20, h));
+    col = mix(col, topColor, smoothstep(0.13, 0.72, h));
+    col = mix(col, groundColor, smoothstep(0.0, -0.05, h));
+
+    float sd = max(dot(d, normalize(sunDir)), 0.0);
+    col += sunColor * pow(sd, 1600.0) * 9.0;       // sun disc
+    col += sunColor * pow(sd, 40.0) * 0.34;       // tight glow
+    col += sunColor * pow(sd, 4.5) * 0.09;         // wide warm haze
+
+    if (h > 0.015) {
+      vec2 cp = d.xz / max(h, 0.06) * 0.55 + vec2(time * 0.0045, time * 0.0022);
+      float n = fbm(cp * 1.15);
+      float cover = smoothstep(0.50, 0.84, n)
+                  * smoothstep(0.02, 0.22, h)
+                  * (1.0 - smoothstep(0.60, 0.98, h));
+      vec3 cloudCol = mix(vec3(0.30, 0.22, 0.20), vec3(1.05, 0.78, 0.60), pow(sd, 2.5));
+      col = mix(col, cloudCol, cover * cloudAmount);
+    }
+    gl_FragColor = vec4(col, 1.0);
+  }`;
+
+const SKY_VERT = `
+  varying vec3 vDir;
+  void main() {
+    vDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+
+function skyUniforms() {
+  return {
+    topColor: { value: new THREE.Color(0x1d4478) },
+    midColor: { value: new THREE.Color(0xb97544) },
+    horizonColor: { value: new THREE.Color(0xe8a468) },
+    groundColor: { value: new THREE.Color(0x4a2d18) },
     sunDir: { value: SUN_DIR.clone() },
-    sunColor: { value: new THREE.Color(0xffe0b0) }
+    sunColor: { value: new THREE.Color(0xffdcab) },
+    time: { value: 0 },
+    cloudAmount: { value: 0.55 }
   };
+}
+
+export function buildSky(scene) {
+  const uniforms = skyUniforms();
   const mat = new THREE.ShaderMaterial({
     uniforms,
     side: THREE.BackSide,
     depthWrite: false,
-    vertexShader: `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }`,
-    fragmentShader: `
-      uniform vec3 topColor, midColor, horizonColor, sunColor, sunDir;
-      varying vec3 vDir;
-      void main() {
-        float h = clamp(vDir.y, -0.15, 1.0);
-        vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.22, h));
-        col = mix(col, topColor, smoothstep(0.16, 0.75, h));
-        float sd = max(dot(normalize(vDir), normalize(sunDir)), 0.0);
-        col += sunColor * pow(sd, 26.0) * 0.85;          // sun disc glow
-        col += sunColor * pow(sd, 5.0) * 0.18;           // wide haze
-        gl_FragColor = vec4(col, 1.0);
-      }`
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG
   });
-  const sky = new THREE.Mesh(new THREE.SphereGeometry(2600, 32, 20), mat);
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(2600, 48, 28), mat);
   sky.frustumCulled = false;
   scene.add(sky);
+  sky.userData.uniforms = uniforms;
   return sky;
+}
+
+// Pre-filtered environment for the car paint / glass reflections, rendered from the same
+// sky shader so reflections match the sky the player sees.
+export function buildEnvironment(renderer, skyMesh) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envScene = new THREE.Scene();
+  const uniforms = skyUniforms();
+  uniforms.time.value = 3.0;
+  uniforms.cloudAmount.value = 0.75;
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    side: THREE.BackSide,
+    depthWrite: false,
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG
+  });
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(50, 32, 20), mat));
+  const rt = pmrem.fromScene(envScene, 0.02, 0.1, 200);
+  pmrem.dispose();
+  return rt.texture;
 }
 
 export function buildLights(scene) {
@@ -178,8 +241,9 @@ export function buildScenery(scene) {
 
 // ---------------- dust ----------------
 export class Dust {
-  constructor(scene, max = 900) {
+  constructor(scene, max = 1600) {
     this.max = max;
+    this.intensity = 1;
     this.pos = new Float32Array(max * 3);
     this.vel = new Float32Array(max * 3);
     this.life = new Float32Array(max);
@@ -194,9 +258,9 @@ export class Dust {
     canvas.width = canvas.height = 64;
     const ctx = canvas.getContext('2d');
     const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, 'rgba(255,228,190,0.95)');
-    grad.addColorStop(0.45, 'rgba(226,186,140,0.55)');
-    grad.addColorStop(1, 'rgba(210,170,125,0)');
+    grad.addColorStop(0, 'rgba(238,206,166,0.62)');
+    grad.addColorStop(0.45, 'rgba(214,174,128,0.30)');
+    grad.addColorStop(1, 'rgba(198,158,114,0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 64, 64);
     const tex = new THREE.CanvasTexture(canvas);
@@ -210,9 +274,12 @@ export class Dust {
         varying float vA;
         void main() {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = size * 95.0 / max(-mv.z, 1.0);
+          float dist = max(-mv.z, 0.5);
+          gl_PointSize = clamp(size * 92.0 / dist, 1.0, 58.0);
           gl_Position = projectionMatrix * mv;
-          vA = alpha;
+          float depthFade = clamp(1.0 - (dist - 45.0) / 320.0, 0.06, 1.0);
+          float nearFade = smoothstep(2.0, 7.0, dist);
+          vA = alpha * depthFade * nearFade;
         }`,
       fragmentShader: `
         uniform sampler2D map;
@@ -230,7 +297,10 @@ export class Dust {
     this.geo = g;
     this.points.renderOrder = 2;
   }
+  setIntensity(v) { this.intensity = v; }
   emit(x, y, z, spread, up, sizeBase) {
+    if (this.intensity <= 0.01) return;
+    if (this.intensity < 1 && Math.random() > this.intensity) return;
     const i = this.cursor;
     this.cursor = (this.cursor + 1) % this.max;
     const i3 = i * 3;

@@ -23,12 +23,8 @@ export function createFlare() {
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -1, 1);
   const tex = glowTexture();
   const specs = [
-    { k: 1.0, size: 0.62, color: 0xffe9c4, op: 0.95 },
-    { k: 0.72, size: 0.16, color: 0xffc78a, op: 0.45 },
-    { k: 0.42, size: 0.26, color: 0xffb066, op: 0.3 },
-    { k: 0.1, size: 0.12, color: 0xffd9a0, op: 0.25 },
-    { k: -0.35, size: 0.3, color: 0xff9a4a, op: 0.18 },
-    { k: -0.75, size: 0.2, color: 0xffd0a0, op: 0.14 }
+    { k: 1.0, size: 0.34, color: 0xffe9c4, op: 0.34 },
+    { k: -0.55, size: 0.08, color: 0xffb87a, op: 0.05 }
   ];
   const sprites = specs.map((s) => {
     const m = new THREE.SpriteMaterial({
@@ -70,7 +66,7 @@ export function createStreaks(camera) {
       x: Math.cos(a) * r,
       y: Math.sin(a) * r * 0.6,
       z: -6 - Math.random() * 34,
-      len: 1.4 + Math.random() * 3
+      len: 0.9 + Math.random() * 1.8
     });
   }
   const geo = new THREE.BufferGeometry();
@@ -83,8 +79,8 @@ export function createStreaks(camera) {
   camera.add(lines);
   return {
     update(dt, speedMs) {
-      const t = clamp((speedMs - 22) / 45, 0, 1);
-      mat.opacity = t * 0.26;
+      const t = clamp((speedMs - 34) / 45, 0, 1);
+      mat.opacity = t * 0.1;
       lines.visible = t > 0.01;
       if (!lines.visible) return;
       for (let i = 0; i < n; i++) {

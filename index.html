@@ -129,6 +129,11 @@
   .switch input:checked ~ .track { background: rgba(255,159,61,0.55); }
   .switch input:checked ~ .knob { transform: translateX(-22px); background: #ffd58f; }
   input[type=range] { width: 150px; accent-color: #ff9f3d; }
+  select {
+    padding: 8px 12px; border-radius: 10px; font-family: inherit; font-size: 14px;
+    background: rgba(0,0,0,0.35); color: #fff3e0; border: 1px solid rgba(255,214,160,0.25);
+  }
+  select option { background: #2b1a10; color: #fff3e0; }
   .musicBox { display: flex; gap: 8px; margin: 8px 0 4px; }
   .musicBox input[type=text] {
     flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; font-family: inherit; font-size: 14px; direction: ltr;
@@ -187,6 +192,7 @@
     </div>
     <button id="startBtn">ابدأ السباق</button>
     <div class="foot">طريق صحراوي بطول 5.2 كم · خمسة منافسين · أسرع طريق للفوز: خُد المنعطفات من الداخل</div>
+    <div class="foot" id="creditNote">3D car: “Rally Car” — CC0 1.0 — tevy.dev</div>
   </div>
 </div>
 
@@ -222,6 +228,17 @@
       <input type="range" id="musicVol" min="0" max="100" value="55">
     </div>
     <div class="small">يوتيوب: يشغّل الفيديو أو قائمة التشغيل. سبوتيفاي: المشغّل الرسمي، وصوته من أزراره — استخدم مفتاح الصوت في المشغّل نفسه.</div>
+
+    <div class="setRow">
+      <span class="setLabel">جودة الرسم</span>
+      <select id="qualitySel">
+        <option value="3">عالية</option>
+        <option value="2" selected>متوسطة</option>
+        <option value="1">خفيفة</option>
+        <option value="0">بدون مؤثرات</option>
+      </select>
+    </div>
+    <div class="small">عالية: بلوم على الشمس والفرامل، ضبابية سرعة، اهتزاز حراري، فينييت. تنزل تلقائياً لو الفريمات قلت.</div>
 
     <div class="setRow">
       <span class="setLabel">المؤثرات (محرك، هواء، ارتطام)</span>
