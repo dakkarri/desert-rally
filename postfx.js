@@ -1,5 +1,6 @@
-// Post-processing chain: HDR scene target -> bright pass -> bloom mips -> composite
-// (ACES tonemap, vignette, radial speed blur, heat shimmer, chromatic edges, grain).
+// Post-processing chain: HDR scene -> bright pass -> bloom mips -> god rays -> composite.
+// Composite does the grade: ACES tonemap, sun shafts, bloom, horizon softening, edge
+// chromatic aberration, radial speed blur (only above ~150 km/h), vignette, film grain.
 import * as THREE from './three.module.js';
 
 const QUAD_VERT = `
@@ -47,11 +48,35 @@ uniform float weight;
 varying vec2 vUv;
 void main() { gl_FragColor = vec4(texture2D(tDiffuse, vUv).rgb * weight, 1.0); }`;
 
+// Radial light shafts: march from the sun's screen position outward through the
+// blurred bright pass. Falls off with distance from the sun and with sun visibility.
+const RAYS_FRAG = `
+uniform sampler2D tDiffuse;
+uniform vec2 sunUV;
+uniform float density;
+uniform float decay;
+uniform float weight;
+varying vec2 vUv;
+void main() {
+  vec2 delta = (vUv - sunUV) * density / 22.0;
+  vec2 uv = vUv;
+  vec3 sum = vec3(0.0);
+  float illum = 1.0;
+  for (int i = 0; i < 22; i++) {
+    uv -= delta;
+    sum += texture2D(tDiffuse, clamp(uv, 0.0, 1.0)).rgb * illum;
+    illum *= decay;
+  }
+  gl_FragColor = vec4(sum * weight / 22.0, 1.0);
+}`;
+
 const COMPOSITE_FRAG = `
 uniform sampler2D tScene;
 uniform sampler2D tBloom;
+uniform sampler2D tRays;
 uniform vec2 resolution;
 uniform float bloomStrength;
+uniform float raysStrength;
 uniform float exposure;
 uniform float speedBlur;
 uniform float vignette;
@@ -59,6 +84,8 @@ uniform float grain;
 uniform float shimmer;
 uniform float aberration;
 uniform float time;
+uniform float horizonY;
+uniform float farSoften;
 varying vec2 vUv;
 
 vec3 aces(vec3 x) {
@@ -77,52 +104,58 @@ void main() {
   vec2 fromCenter = uv - 0.5;
   float edge = clamp(length(fromCenter) * 1.7, 0.0, 1.0);
 
-  // heat haze band over the far road
-  if (shimmer > 0.001) {
-    float band = smoothstep(0.40, 0.52, uv.y) * (1.0 - smoothstep(0.58, 0.74, uv.y));
-    uv.x += sin(uv.y * 120.0 + time * 2.4) * 0.0016 * band * shimmer;
-    uv.y += sin(uv.x * 80.0 + time * 1.7) * 0.0009 * band * shimmer;
-  }
+  // heat haze band just above the horizon line
+  float band = smoothstep(horizonY - 0.02, horizonY + 0.03, uv.y) * (1.0 - smoothstep(horizonY + 0.10, horizonY + 0.26, uv.y));
+  uv.x += sin(uv.y * 140.0 + time * 2.2) * 0.0013 * band * shimmer;
+  uv.y += sin(uv.x * 90.0 + time * 1.6) * 0.0008 * band * shimmer;
 
-  // radial speed blur (edges only, so the car stays sharp)
-  vec3 col;
-  float amt = speedBlur * edge * edge;
-  if (amt > 0.002) {
-    vec3 sum = vec3(0.0);
-    float wsum = 0.0;
-    for (int i = 0; i < 6; i++) {
-      float t = float(i) / 5.0;
-      vec2 off = fromCenter * amt * t * 0.35;
-      float w = 1.0 - t * 0.6;
-      sum += texture2D(tScene, uv - off).rgb * w;
-      wsum += w;
-    }
-    col = sum / wsum;
-  } else {
-    col = texture2D(tScene, uv).rgb;
-  }
+  // NOTE: every texture read below runs in uniform control flow (fixed loop counts,
+  // no early-outs). Texture reads inside a non-uniform branch get undefined mip
+  // selection, which shows up as coloured blotches.
 
-  // slight chromatic separation at the edges
-  if (aberration > 0.001) {
-    vec2 ab = fromCenter * aberration * edge * edge * edge * 0.0016;
-    col.r = texture2D(tScene, uv + ab).r;
-    col.b = texture2D(tScene, uv - ab).b;
+  // radial speed blur, edges only so the car stays sharp
+  float amt = clamp(speedBlur * edge * edge * 3.0, 0.0, 1.0);
+  vec3 sum = vec3(0.0);
+  float wsum = 0.0;
+  for (int i = 0; i < 7; i++) {
+    float t = float(i) / 6.0;
+    vec2 off = fromCenter * speedBlur * edge * edge * t * 0.30;
+    float w = 1.0 - t * 0.55;
+    sum += texture2D(tScene, uv - off).rgb * w;
+    wsum += w;
   }
+  vec3 col = mix(texture2D(tScene, uv).rgb, sum / wsum, amt);
+
+  // distance softening: the far field gets a wider kernel, like a long lens
+  float far = smoothstep(horizonY - 0.05, horizonY + 0.10, uv.y) * farSoften;
+  vec2 px = 2.4 / resolution;
+  vec3 soft = col * 0.36;
+  soft += texture2D(tScene, uv + vec2(px.x, px.y)).rgb * 0.16;
+  soft += texture2D(tScene, uv + vec2(-px.x, px.y)).rgb * 0.16;
+  soft += texture2D(tScene, uv + vec2(px.x, -px.y)).rgb * 0.16;
+  soft += texture2D(tScene, uv + vec2(-px.x, -px.y)).rgb * 0.16;
+  col = mix(col, soft, clamp(far, 0.0, 0.8));
+
+  // chromatic separation toward the edges (samples are taken unconditionally)
+  vec2 ab = fromCenter * aberration * edge * edge * edge * 0.0016;
+  vec3 ca = vec3(
+    texture2D(tScene, uv + ab).r,
+    texture2D(tScene, uv).g,
+    texture2D(tScene, uv - ab).b
+  );
+  col = mix(col, ca, step(0.0001, aberration));
 
   col += texture2D(tBloom, uv).rgb * bloomStrength;
+  col += texture2D(tRays, uv).rgb * raysStrength;
 
-  // vignette
-  float vig = smoothstep(1.05, 0.25, length(fromCenter * vec2(1.08, 1.0)));
+  float vig = smoothstep(1.15, 0.28, length(fromCenter * vec2(1.05, 1.0)));
   col *= mix(1.0, vig, vignette);
 
   col = aces(col * exposure);
   col = toSRGB(col);
 
-  // film grain
-  if (grain > 0.001) {
-    float n = hash(uv * resolution + fract(time) * 91.7) - 0.5;
-    col += n * grain * 0.09;
-  }
+  float n = hash(uv * resolution + fract(time) * 91.7) - 0.5;
+  col += n * grain * 0.055;
 
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -136,8 +169,9 @@ export class PostFX {
     this.level = 3;             // 0 off, 1 low, 2 medium, 3 high
     this.time = 0;
 
-    const opts = { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false };
-    this.rtScene = new THREE.WebGLRenderTarget(2, 2, { ...opts, samples: 4 });
+    this.rtScene = new THREE.WebGLRenderTarget(2, 2, {
+      type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false, samples: 4
+    });
     this.rtScene.texture.colorSpace = THREE.LinearSRGBColorSpace;
 
     const mipCount = 5;
@@ -149,6 +183,7 @@ export class PostFX {
       });
     }
     this.rtBloom = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false });
+    this.rtRays = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, depthBuffer: false });
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -160,7 +195,7 @@ export class PostFX {
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
     this.brightMat = new THREE.ShaderMaterial({
-      uniforms: { tDiffuse: { value: null }, threshold: { value: 1.45 }, knee: { value: 0.5 } },
+      uniforms: { tDiffuse: { value: null }, threshold: { value: 1.05 }, knee: { value: 0.6 } },
       vertexShader: QUAD_VERT, fragmentShader: BRIGHT_FRAG, depthTest: false, depthWrite: false
     });
     this.blurMat = new THREE.ShaderMaterial({
@@ -172,13 +207,21 @@ export class PostFX {
       vertexShader: QUAD_VERT, fragmentShader: COPY_FRAG, depthTest: false, depthWrite: false,
       blending: THREE.AdditiveBlending
     });
+    this.raysMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tDiffuse: { value: null }, sunUV: { value: new THREE.Vector2(0.5, 0.5) },
+        density: { value: 0.9 }, decay: { value: 0.955 }, weight: { value: 1.0 }
+      },
+      vertexShader: QUAD_VERT, fragmentShader: RAYS_FRAG, depthTest: false, depthWrite: false
+    });
     this.compositeMat = new THREE.ShaderMaterial({
       uniforms: {
-        tScene: { value: null }, tBloom: { value: null },
+        tScene: { value: null }, tBloom: { value: null }, tRays: { value: null },
         resolution: { value: new THREE.Vector2(1, 1) },
-        bloomStrength: { value: 0.38 }, exposure: { value: 0.95 },
-        speedBlur: { value: 0 }, vignette: { value: 0.55 }, grain: { value: 0.5 },
-        shimmer: { value: 1 }, aberration: { value: 0.5 }, time: { value: 0 }
+        bloomStrength: { value: 0.34 }, raysStrength: { value: 0.5 }, exposure: { value: 1.0 },
+        speedBlur: { value: 0 }, vignette: { value: 0.5 }, grain: { value: 0.5 },
+        shimmer: { value: 1 }, aberration: { value: 0.6 }, time: { value: 0 },
+        horizonY: { value: 0.45 }, farSoften: { value: 0.5 }
       },
       vertexShader: QUAD_VERT, fragmentShader: COMPOSITE_FRAG, depthTest: false, depthWrite: false
     });
@@ -200,6 +243,7 @@ export class PostFX {
       this.mips[i].b.setSize(mw, mh);
     }
     this.rtBloom.setSize(Math.max(2, Math.floor(w / 2)), Math.max(2, Math.floor(h / 2)));
+    this.rtRays.setSize(Math.max(2, Math.floor(w / 4)), Math.max(2, Math.floor(h / 4)));
     this.compositeMat.uniforms.resolution.value.set(w, h);
   }
 
@@ -207,6 +251,12 @@ export class PostFX {
     const wasEnabled = this.enabled;
     this.level = level;
     this.enabled = level > 0;
+    // MSAA on the HDR target is the main anti-aliasing route: 4x, 2x, off
+    const samples = level >= 3 ? 4 : (level >= 2 ? 2 : 0);
+    if (this.rtScene.samples !== samples) {
+      this.rtScene.samples = samples;
+      this.rtScene.dispose();
+    }
     if (this.enabled !== wasEnabled) {
       // tone mapping moves between the material shaders and the composite pass
       this.renderer.toneMapping = this.enabled ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
@@ -241,7 +291,7 @@ export class PostFX {
     const prevAutoClear = r.autoClear;
     r.autoClear = true;
 
-    // 1. scene -> HDR target
+    // 1. scene -> HDR target (MSAA)
     r.setRenderTarget(this.rtScene);
     r.clear(true, true, true);
     r.render(this.scene, this.camera);
@@ -275,23 +325,36 @@ export class PostFX {
     this.copyMat.blending = THREE.AdditiveBlending;
     for (let i = 0; i < blurMips; i++) {
       this.copyMat.uniforms.tDiffuse.value = this.mips[i].a.texture;
-      this.copyMat.uniforms.weight.value = 1.0 / (1.0 + i * 0.85);
+      this.copyMat.uniforms.weight.value = 1.0 / (1.0 + i * 0.9);
       this.blit(this.copyMat, this.rtBloom);
     }
 
-    // 5. composite to screen
+    // 5. god rays from the sun, using the widest blurred bright mip
+    const sunVis = opts.sunVis || 0;
+    if (this.level >= 2 && sunVis > 0.01 && opts.sunUV) {
+      this.raysMat.uniforms.tDiffuse.value = this.mips[Math.min(2, blurMips - 1)].a.texture;
+      this.raysMat.uniforms.sunUV.value.set(opts.sunUV.x, opts.sunUV.y);
+      this.blit(this.raysMat, this.rtRays);
+    }
+
+    // 6. composite to screen
     const u = this.compositeMat.uniforms;
     u.tScene.value = this.rtScene.texture;
     u.tBloom.value = this.rtBloom.texture;
+    u.tRays.value = this.rtRays.texture;
     u.time.value = this.time;
-    const fast = Math.max(0, (speed - 60) / 190);
-    u.speedBlur.value = this.level >= 2 ? Math.min(1.0, fast * 0.55 + nitro * 0.25) : 0;
-    u.bloomStrength.value = this.level >= 3 ? 0.3 : (this.level >= 2 ? 0.24 : 0.18);
-    u.shimmer.value = this.level >= 3 ? 1.0 : (this.level >= 2 ? 0.5 : 0.0);
-    u.aberration.value = 0;
-    u.grain.value = this.level >= 3 ? 0.35 : 0.2;
-    u.vignette.value = 0.5;
-    u.exposure.value = 0.95;
+    // speed blur ramps in above ~150 km/h and is subtle until well past 220
+    const fast = Math.max(0, (speed - 150) / 150);
+    u.speedBlur.value = this.level >= 2 ? Math.min(1.0, fast * 0.7 + nitro * 0.18) : 0;
+    u.bloomStrength.value = this.level >= 3 ? 0.30 : (this.level >= 2 ? 0.24 : 0.16);
+    u.raysStrength.value = (this.level >= 2 && sunVis > 0.01) ? 0.30 * sunVis : 0;
+    u.shimmer.value = this.level >= 3 ? 0.7 : (this.level >= 2 ? 0.35 : 0.0);
+    u.aberration.value = this.level >= 3 ? 0.45 : (this.level >= 2 ? 0.28 : 0.0);
+    u.grain.value = this.level >= 3 ? 0.45 : 0.25;
+    u.vignette.value = 0.52;
+    u.exposure.value = 1.02;
+    u.horizonY.value = opts.horizonY !== undefined ? opts.horizonY : 0.45;
+    u.farSoften.value = this.level >= 3 ? 0.55 : (this.level >= 2 ? 0.3 : 0.0);
     this.blit(this.compositeMat, null);
 
     r.autoClear = prevAutoClear;

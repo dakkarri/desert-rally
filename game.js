@@ -344,6 +344,26 @@ function step(dt) {
   }
 }
 
+const sunScreen = new THREE.Vector3();
+const horizonPt = new THREE.Vector3();
+
+// Where the sun and the horizon sit on screen this frame: the composite pass uses
+// both for the light shafts, the haze band and the far-field softening.
+function sunScreenState() {
+  camera.getWorldDirection(camForward);
+  const facing = clamp(camForward.dot(SUN_DIR), 0, 1);
+  sunScreen.copy(SUN_DIR).multiplyScalar(1200).add(camera.position).project(camera);
+  const inFront = sunScreen.z < 1;
+  horizonPt.set(camForward.x, 0, camForward.z).normalize().multiplyScalar(4000).add(camera.position);
+  horizonPt.y = camera.position.y;
+  horizonPt.project(camera);
+  return {
+    sunUV: { x: sunScreen.x * 0.5 + 0.5, y: sunScreen.y * 0.5 + 0.5 },
+    sunVis: inFront ? facing : 0,
+    horizonY: clamp(horizonPt.y * 0.5 + 0.5, 0.05, 0.95)
+  };
+}
+
 function tick(now) {
   requestAnimationFrame(tick);
   let dt = clamp((now - state.lastFrame) / 1000, 0, 0.1);
@@ -351,8 +371,8 @@ function tick(now) {
   if (FIXED_DT) dt = FIXED_DT;
   if (FREEZE) dt = 0;
   step(dt);
-  postfx.render(dt, { speed: player.kmh, nitro: player.nitroActive });
-  camera.getWorldDirection(camForward);
+  const sunState = sunScreenState();
+  postfx.render(dt, { speed: player.kmh, nitro: player.nitroActive, ...sunState });
   flare.render(renderer, camera, SUN_DIR, clamp(camForward.dot(SUN_DIR), 0, 1) * 1.2);
 
   if (DEBUG_CAM) {
