@@ -14,6 +14,20 @@
   - the body, the four wheels and the two front steering pivots are kept as separate meshes so the
     wheels spin with speed and the front pair steers.
 
+## Ground textures — Poly Haven
+
+All texture maps are **CC0 1.0** (public domain). Downloaded from https://polyhaven.com, resized to
+512 px and re-encoded as JPEG for page weight. No other changes.
+
+| File | Poly Haven asset | Author | Licence |
+| --- | --- | --- | --- |
+| `sand_diff.jpg`, `sand_nor.jpg` | [Red Sand](https://polyhaven.com/a/red_sand) | Poly Haven | CC0 1.0 |
+| `road_diff.jpg`, `road_nor.jpg` | [Gravel Road](https://polyhaven.com/a/gravel_road) | Poly Haven | CC0 1.0 |
+| `rock_diff.jpg`, `rock_nor.jpg` | [Cliff Side](https://polyhaven.com/a/cliff_side) | Poly Haven | CC0 1.0 |
+
+Everything else (sky, crowd, banners, palm fronds, checker line, dust and spark sprites, terrain,
+road ribbon, scenery layout) is generated in code at run time — no other third-party art.
+
 ## three.js
 
 - three.js r160, MIT licence, © three.js authors — https://threejs.org

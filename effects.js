@@ -56,7 +56,7 @@ export function createFlare() {
 }
 
 export function createStreaks(camera) {
-  const n = 55;
+  const n = 40;
   const pos = new Float32Array(n * 6);
   const data = [];
   for (let i = 0; i < n; i++) {
@@ -79,8 +79,8 @@ export function createStreaks(camera) {
   camera.add(lines);
   return {
     update(dt, speedMs) {
-      const t = clamp((speedMs - 34) / 45, 0, 1);
-      mat.opacity = t * 0.1;
+      const t = clamp((speedMs - 42) / 45, 0, 1);
+      mat.opacity = t * 0.055;
       lines.visible = t > 0.01;
       if (!lines.visible) return;
       for (let i = 0; i < n; i++) {

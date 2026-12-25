@@ -1,7 +1,8 @@
 // Desert Rally 3D - main game loop.
 import * as THREE from './three.module.js';
 import { buildTrack, groundY, centreX, lateralOffset, STAGE_LENGTH, roadHeading } from './track.js';
-import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment } from './scenery.js';
+import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR } from './scenery.js';
+import { loadTextures } from './textures.js';
 import { Car, loadCarAssets } from './car.js';
 import { aiInput } from './ai.js';
 import { Hud } from './hud.js';
@@ -24,7 +25,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0xd6a173, 230, 780);
+scene.fog = new THREE.FogExp2(FOG_COLOR, 0.00165);
 
 const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.4, 4000);
 
@@ -33,6 +34,9 @@ const streaks = createStreaks(camera);
 const flare = createFlare();
 const audio = new GameAudio();
 const music = new MusicPlayer(document.getElementById('playerHost'));
+
+// PBR maps (CC0, Poly Haven). Never throws: missing files fall back to flat materials.
+const tex = await loadTextures();
 
 const sky = buildSky(scene);
 const lights = buildLights(scene);
@@ -44,9 +48,9 @@ scene.add(carFill);
 scene.add(carFill.target);
 const postfx = new PostFX(renderer, scene, camera);
 postfx.setSize(window.innerWidth, window.innerHeight);
-const trackMeshes = buildTrack(scene);
-buildScenery(scene);
-const dust = new Dust(scene, 1600);
+const trackMeshes = buildTrack(scene, tex);
+buildScenery(scene, tex);
+const dust = new Dust(scene, 2200);
 const envMap = buildEnvironment(renderer, sky);
 scene.environment = envMap;
 
