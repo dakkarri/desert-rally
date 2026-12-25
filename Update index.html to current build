@@ -93,8 +93,9 @@
     display: inline-block; padding: 1px 7px; border-radius: 6px; background: rgba(255,255,255,0.12);
     border: 1px solid rgba(255,255,255,0.18); font-family: inherit; font-size: 13px;
   }
+  .overlay:not(.hidden) { pointer-events: auto; }
   button {
-    pointer-events: auto; cursor: pointer; font-family: inherit;
+    cursor: pointer; font-family: inherit;
     padding: 13px 34px; font-size: 20px; font-weight: 800; color: #2b1a10;
     background: linear-gradient(180deg, #ffd38a, #ff9f3d); border: none; border-radius: 12px;
     box-shadow: 0 8px 22px rgba(255,140,50,0.32);
@@ -109,6 +110,37 @@
   #resultTotal { font-size: 32px; font-weight: 800; color: #f0b877; }
   .statRow { display: flex; justify-content: space-between; padding: 9px 4px; border-top: 1px solid rgba(255,214,160,0.16); font-size: 16px; }
   .statRow b { font-variant-numeric: tabular-nums; direction: ltr; }
+  #gearBtn {
+    position: fixed; right: 18px; bottom: 18px; z-index: 6; width: 46px; height: 46px;
+    border-radius: 12px; padding: 0; font-size: 22px; line-height: 1;
+    background: var(--panel); color: #ffe6c2; border: 1px solid var(--panel-edge);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.35); backdrop-filter: blur(6px);
+  }
+  #gearBtn:hover { transform: none; border-color: rgba(255,200,140,0.6); }
+  #settings .card { width: min(94vw, 480px); text-align: right; }
+  #settings h2 { margin: 0 0 14px; font-size: 22px; color: #ffe6c2; letter-spacing: 1px; }
+  .setRow { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 0; border-top: 1px solid rgba(255,214,160,0.14); }
+  .setRow:first-of-type { border-top: none; }
+  .setLabel { font-size: 15px; color: #f7e2c6; }
+  .switch { position: relative; width: 50px; height: 28px; flex: 0 0 auto; }
+  .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; position: relative; z-index: 2; }
+  .switch .track { position: absolute; inset: 0; border-radius: 999px; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,214,160,0.25); transition: background 0.18s ease; }
+  .switch .knob { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border-radius: 50%; background: #c9a37a; transition: transform 0.18s ease, background 0.18s ease; }
+  .switch input:checked ~ .track { background: rgba(255,159,61,0.55); }
+  .switch input:checked ~ .knob { transform: translateX(-22px); background: #ffd58f; }
+  input[type=range] { width: 150px; accent-color: #ff9f3d; }
+  .musicBox { display: flex; gap: 8px; margin: 8px 0 4px; }
+  .musicBox input[type=text] {
+    flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; font-family: inherit; font-size: 14px; direction: ltr;
+    background: rgba(0,0,0,0.35); color: #fff3e0; border: 1px solid rgba(255,214,160,0.25);
+  }
+  .musicBox button { padding: 10px 18px; font-size: 15px; border-radius: 10px; }
+  #musicStatus { font-size: 12px; color: #ffb9a0; min-height: 16px; }
+  #musicStatus.ok { color: #b8e0a8; }
+  #playerWrap { height: 0; overflow: hidden; border-radius: 10px; transition: height 0.25s ease; margin-top: 6px; }
+  #playerWrap.on { height: 132px; }
+  #playerWrap > div, #playerWrap > iframe { width: 100%; height: 132px; border: 0; border-radius: 10px; overflow: hidden; }
+  .small { font-size: 12px; color: #d9b48d; opacity: 0.8; line-height: 1.5; }
   .foot { margin-top: 18px; font-size: 12px; color: #d9b48d; opacity: 0.7; line-height: 1.6; }
 </style>
 </head>
@@ -134,7 +166,7 @@
   </div>
 
   <div id="distPanel" class="panel">
-    <div id="distValue">3.4 كم</div>
+    <div id="distValue">5.2 كم</div>
     <div class="sublabel">للنهاية</div>
   </div>
 
@@ -154,7 +186,7 @@
       <div><span>إعادة</span><span><kbd>R</kbd></span></div>
     </div>
     <button id="startBtn">ابدأ السباق</button>
-    <div class="foot">طريق صحراوي بطول 3.4 كم · خمسة منافسين · أسرع طريق للفوز: خُد المنعطفات من الداخل</div>
+    <div class="foot">طريق صحراوي بطول 5.2 كم · خمسة منافسين · أسرع طريق للفوز: خُد المنعطفات من الداخل</div>
   </div>
 </div>
 
@@ -166,6 +198,41 @@
     <div class="statRow"><span>أفضل زمن</span><b id="resultBest">—</b></div>
     <button id="restartBtn">أعد السباق</button>
     <div class="foot">اضغط <kbd>R</kbd> أو <kbd>Enter</kbd> للإعادة</div>
+  </div>
+</div>
+
+<button id="gearBtn" title="الإعدادات">⚙</button>
+
+<div id="settings" class="overlay hidden">
+  <div class="card panel">
+    <h2>الإعدادات</h2>
+
+    <div class="setRow">
+      <span class="setLabel">الموسيقى</span>
+      <label class="switch"><input type="checkbox" id="musicToggle"><span class="track"></span><span class="knob"></span></label>
+    </div>
+    <div class="musicBox">
+      <input type="text" id="musicUrl" placeholder="الصق رابط يوتيوب أو سبوتيفاي" spellcheck="false">
+      <button id="musicLoad">شغّل</button>
+    </div>
+    <div id="musicStatus"></div>
+    <div id="playerWrap"><div id="playerHost"></div></div>
+    <div class="setRow">
+      <span class="setLabel">صوت الموسيقى</span>
+      <input type="range" id="musicVol" min="0" max="100" value="55">
+    </div>
+    <div class="small">يوتيوب: يشغّل الفيديو أو قائمة التشغيل. سبوتيفاي: المشغّل الرسمي، وصوته من أزراره — استخدم مفتاح الصوت في المشغّل نفسه.</div>
+
+    <div class="setRow">
+      <span class="setLabel">المؤثرات (محرك، هواء، ارتطام)</span>
+      <label class="switch"><input type="checkbox" id="sfxToggle" checked><span class="track"></span><span class="knob"></span></label>
+    </div>
+    <div class="setRow">
+      <span class="setLabel">صوت المؤثرات</span>
+      <input type="range" id="sfxVol" min="0" max="100" value="60">
+    </div>
+
+    <div style="text-align:center;margin-top:16px"><button id="settingsClose">رجوع للسباق</button></div>
   </div>
 </div>
 
