@@ -1,7 +1,7 @@
 // Car model (real glTF rally car) + arcade physics.
 import * as THREE from './three.module.js';
 import { GLTFLoader } from './GLTFLoader.js';
-import { mergeGeometries } from './utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './BufferGeometryUtils.js';
 import { groundY, lateralOffset, ROAD_HALF, roadHeading } from './track.js';
 import { clamp, damp, wrapAngle, lerp } from './util.js';
 
