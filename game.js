@@ -9,7 +9,7 @@ import { Hud } from './hud.js';
 import { clamp, damp, lerp, wrapAngle } from './util.js';
 import { GameAudio } from './audio.js';
 import { MusicPlayer, parseMusicLink } from './embeds.js';
-import { createFlare, createStreaks } from './effects.js';
+import { createFlare, createStreaks, createSparks, createNitroFlames } from './effects.js';
 import { PostFX } from './postfx.js';
 
 const FINISH_Z = STAGE_LENGTH - 20;
@@ -31,6 +31,7 @@ const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerH
 
 scene.add(camera);
 const streaks = createStreaks(camera);
+const sparks = createSparks(scene);
 const flare = createFlare();
 const audio = new GameAudio();
 const music = new MusicPlayer(document.getElementById('playerHost'));
@@ -79,6 +80,7 @@ const opponents = START_SLOTS.map((slot, i) => {
   return car;
 });
 const cars = [player, ...opponents];
+const nitroFlames = cars.map((c) => createNitroFlames(c.mesh));
 
 loadCarAssets().then((tpl) => {
   if (!tpl) return;
@@ -93,6 +95,7 @@ const state = {
   countdown: 0,
   place: cars.length,
   best: null,
+  topSpeed: 0,
   lastFrame: performance.now(),
   paused: false
 };
@@ -159,6 +162,7 @@ function startRace() {
   state.phase = 'countdown';
   state.countdown = 3.4;
   state.time = 0;
+  state.topSpeed = 0;
   hud.hideResults();
   hud.message('استعد...', 0);
 }
@@ -170,6 +174,7 @@ function restart() {
   state.phase = 'countdown';
   state.countdown = 3.4;
   state.time = 0;
+  state.topSpeed = 0;
   hud.message('استعد...', 0);
 }
 
@@ -182,7 +187,7 @@ function finishRace() {
   if (!state.best || state.time < state.best) state.best = state.time;
   hud.message('', 1);
   hud.clearMessage();
-  hud.showResults(place, cars.length, state.time, state.best);
+  hud.showResults(place, cars.length, state.time, state.best, state.topSpeed || 0);
 }
 
 function computePlace() {
@@ -212,6 +217,10 @@ function resolveCollisions() {
           hud.message('احترس!', 600);
           audio.impact(0.5 + Math.min(0.5, rel / 20));
           camShake = Math.max(camShake, 0.18 + Math.min(0.45, rel / 26));
+          sparks.burst(
+            (a.pos.x + b.pos.x) * 0.5, (a.pos.y + b.pos.y) * 0.5 + 0.6, (a.pos.z + b.pos.z) * 0.5,
+            10 + Math.min(22, rel * 1.6), rel
+          );
         }
         a.speed *= 0.995; b.speed *= 0.995;
       }
@@ -227,30 +236,67 @@ let camShake = 0;
 
 function updateCamera(dt) {
   const speedT = clamp(player.speed / 72, 0, 1.3);
-  const back = 6.6 + speedT * 1.0;
-  const height = 2.85 + speedT * 0.55;
+
+  // ---- cinematic sweep while the lights count down ----
+  if (state.phase === 'countdown') {
+    const t = clamp(1 - state.countdown / 3.4, 0, 1);
+    const ease = t * t * (3 - 2 * t);
+    const ang = lerp(Math.PI * 0.30, Math.PI * 1.0, ease);
+    const radius = lerp(10.5, 7.4, ease);
+    const height = lerp(3.6, 2.7, ease);
+    const cx = player.pos.x + Math.sin(player.heading + ang) * radius;
+    const cz = player.pos.z + Math.cos(player.heading + ang) * radius;
+    const gy = groundY(cx, cz) + 1.6;
+    camPos.x = damp(camPos.x, cx, 4.5, dt);
+    camPos.y = damp(camPos.y, Math.max(height + player.pos.y, gy), 4.5, dt);
+    camPos.z = damp(camPos.z, cz, 4.5, dt);
+    camera.position.copy(camPos);
+    camLook.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
+    camera.lookAt(camLook);
+    camera.rotation.z += Math.sin(t * Math.PI) * 0.035;
+    const fovC = lerp(52, 62, ease);
+    if (Math.abs(camera.fov - fovC) > 0.05) {
+      camera.fov = damp(camera.fov, fovC, 4, dt);
+      camera.updateProjectionMatrix();
+    }
+    sky.position.copy(camera.position);
+    carFill.position.copy(camera.position);
+    carFill.target.position.copy(player.pos);
+    carFill.target.updateMatrixWorld();
+    return;
+  }
+
+  const back = 6.7 + speedT * 1.15;
+  const height = 2.8 + speedT * 0.6;
   const fx = Math.sin(player.heading), fz = Math.cos(player.heading);
   tmpV.set(player.pos.x - fx * back, player.pos.y + height, player.pos.z - fz * back);
   // keep the camera above the ground
-  const gy = groundY(tmpV.x, tmpV.z) + 2.2;
+  const gy = groundY(tmpV.x, tmpV.z) + 2.0;
   if (tmpV.y < gy) tmpV.y = gy;
-  const lambda = 6.5 + speedT * 3;
+  const lambda = 6.5 + speedT * 3.2;
   camPos.x = damp(camPos.x, tmpV.x, lambda, dt);
   camPos.y = damp(camPos.y, tmpV.y, lambda, dt);
   camPos.z = damp(camPos.z, tmpV.z, lambda, dt);
   camera.position.copy(camPos);
 
-  camLook.set(player.pos.x + fx * 17, player.pos.y + 1.65, player.pos.z + fz * 17);
-  const jitter = camShake * 1.6 + speedT * speedT * 0.055;
+  // look-ahead: aim down the road centre so corners open up before you reach them
+  const lookDist = 15 + speedT * 26;
+  const lz = player.pos.z + lookDist;
+  const straightX = player.pos.x + fx * lookDist;
+  const lx = lerp(straightX, centreX(lz), 0.62);
+  camLook.set(lx, player.pos.y + 1.55 + speedT * 0.45, lz);
+
+  const jitter = camShake * 1.5 + speedT * speedT * 0.05 + (player.nitroActive ? 0.035 : 0);
   if (jitter > 0.001) {
     camLook.x += (Math.random() - 0.5) * jitter;
     camLook.y += (Math.random() - 0.5) * jitter;
     camShake *= 0.9;
   }
   camera.lookAt(camLook);
-  camera.rotation.z += -player.steer * 0.05 * clamp(player.speed / 60, 0, 1)
-    + player.roll * 0.35;
-  const fov = 65 + speedT * 16 + (player.nitroActive ? 5 : 0);
+  // speed lean: bank into the corner, plus the body roll of the car
+  camera.rotation.z += -player.steer * 0.075 * clamp(player.speed / 55, 0, 1)
+    + player.roll * 0.4;
+  const fov = 63 + speedT * 17 + (player.nitroActive ? 6 : 0);
   if (Math.abs(camera.fov - fov) > 0.05) {
     camera.fov = damp(camera.fov, fov, 3, dt);
     camera.updateProjectionMatrix();
@@ -325,9 +371,12 @@ function step(dt) {
   state.place = place;
   hud.setRank(place, cars.length);
   hud.setSpeed(player.kmh);
-  hud.setDistance(Math.max(0, FINISH_Z - player.pos.z));
-  hud.setNitro(player.nitro);
+  const remaining = Math.max(0, FINISH_Z - player.pos.z);
+  hud.setDistance(remaining, 1 - remaining / FINISH_Z);
+  hud.setNitro(player.nitro, player.nitroActive);
   hud.setTime(state.time);
+  hud.setCars([player, ...opponents], FINISH_Z);
+  if (racing) state.topSpeed = Math.max(state.topSpeed || 0, player.kmh);
 
   if (racing && player.pos.z >= FINISH_Z) finishRace();
 
@@ -335,6 +384,8 @@ function step(dt) {
   lights.sun.target.position.set(player.pos.x, player.pos.y, player.pos.z);
 
   dust.update(dt);
+  sparks.update(dt);
+  for (let i = 0; i < cars.length; i++) nitroFlames[i].update(dt, cars[i]);
   if (sky.userData && sky.userData.uniforms) sky.userData.uniforms.time.value += dt;
   if (DEBUG_CAM === 'top') {
     camera.position.set(player.pos.x, player.pos.y + 90, player.pos.z - 70);

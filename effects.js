@@ -95,3 +95,137 @@ export function createStreaks(camera) {
     }
   };
 }
+
+// ---------------- collision sparks ----------------
+export function createSparks(scene, max = 320) {
+  const pos = new Float32Array(max * 3);
+  const vel = new Float32Array(max * 3);
+  const life = new Float32Array(max);
+  const ttl = new Float32Array(max);
+  const size = new Float32Array(max);
+  const alpha = new Float32Array(max);
+  let cursor = 0;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('size', new THREE.BufferAttribute(size, 1));
+  geo.setAttribute('alpha', new THREE.BufferAttribute(alpha, 1));
+
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: `
+      attribute float size;
+      attribute float alpha;
+      varying float vA;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float dist = max(-mv.z, 0.5);
+        gl_PointSize = clamp(size * 150.0 / dist, 1.0, 26.0);
+        gl_Position = projectionMatrix * mv;
+        vA = alpha;
+      }`,
+    fragmentShader: `
+      varying float vA;
+      void main() {
+        vec2 d = gl_PointCoord - 0.5;
+        float r = length(d);
+        if (r > 0.5) discard;
+        float core = smoothstep(0.5, 0.0, r);
+        vec3 c = mix(vec3(1.0, 0.45, 0.12), vec3(1.0, 0.96, 0.82), core);
+        gl_FragColor = vec4(c, core * vA);
+      }`
+  });
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  points.renderOrder = 4;
+  points.visible = false;
+  scene.add(points);
+
+  return {
+    burst(x, y, z, count = 14, energy = 10) {
+      for (let i = 0; i < count; i++) {
+        const k = cursor;
+        cursor = (cursor + 1) % max;
+        const k3 = k * 3;
+        pos[k3] = x + (Math.random() - 0.5) * 0.5;
+        pos[k3 + 1] = y + (Math.random() - 0.5) * 0.4;
+        pos[k3 + 2] = z + (Math.random() - 0.5) * 0.5;
+        const sp = 3 + Math.random() * Math.min(16, energy * 0.9);
+        vel[k3] = (Math.random() - 0.5) * sp;
+        vel[k3 + 1] = Math.random() * sp * 0.7 + 1.5;
+        vel[k3 + 2] = (Math.random() - 0.5) * sp;
+        ttl[k] = 0.35 + Math.random() * 0.5;
+        life[k] = ttl[k];
+        size[k] = 0.05 + Math.random() * 0.09;
+        alpha[k] = 1;
+      }
+      points.visible = true;
+    },
+    update(dt) {
+      let live = 0;
+      for (let i = 0; i < max; i++) {
+        if (life[i] <= 0) { alpha[i] = 0; continue; }
+        life[i] -= dt;
+        if (life[i] <= 0) { alpha[i] = 0; continue; }
+        live++;
+        const i3 = i * 3;
+        vel[i3 + 1] -= 26 * dt;
+        pos[i3] += vel[i3] * dt;
+        pos[i3 + 1] += vel[i3 + 1] * dt;
+        pos[i3 + 2] += vel[i3 + 2] * dt;
+        alpha[i] = Math.max(0, life[i] / ttl[i]);
+      }
+      points.visible = live > 0;
+      if (!points.visible) return;
+      geo.attributes.position.needsUpdate = true;
+      geo.attributes.size.needsUpdate = true;
+      geo.attributes.alpha.needsUpdate = true;
+    }
+  };
+}
+
+// ---------------- nitro exhaust flames ----------------
+export function createNitroFlames(carMesh) {
+  const group = new THREE.Group();
+  const cone = new THREE.ConeGeometry(0.17, 1.25, 7, 1, true);
+  const core = new THREE.ConeGeometry(0.08, 0.7, 6, 1, true);
+  const flames = [];
+  for (const side of [-1, 1]) {
+    const m = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({
+      color: 0xffa63a, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(side * 0.42, 0.46, -2.05);
+    group.add(m);
+    flames.push(m);
+    const c = new THREE.Mesh(core, new THREE.MeshBasicMaterial({
+      color: 0x9fd8ff, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    c.rotation.x = -Math.PI / 2;
+    c.position.set(side * 0.42, 0.46, -1.85);
+    group.add(c);
+    flames.push(c);
+  }
+  carMesh.add(group);
+
+  let flick = 0;
+  return {
+    update(dt, car) {
+      const on = !!car.nitroActive;
+      flick += dt * 42;
+      for (let i = 0; i < flames.length; i++) {
+        const m = flames[i];
+        const isCore = i % 2 === 1;
+        const target = on ? (isCore ? 0.85 : 0.62) : 0;
+        m.material.opacity += (target - m.material.opacity) * Math.min(1, dt * 18);
+        const jitter = 0.78 + 0.22 * Math.sin(flick + i * 1.7) + (Math.random() - 0.5) * 0.12;
+        m.scale.set(jitter, (on ? 0.85 + Math.random() * 0.4 : 0.2) * (isCore ? 0.8 : 1), jitter);
+        m.visible = m.material.opacity > 0.01;
+      }
+    }
+  };
+}

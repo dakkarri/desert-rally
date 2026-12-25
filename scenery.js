@@ -1,6 +1,6 @@
 // Sky, sun, atmosphere, rocks, palms, mesas, dust.
 import * as THREE from './three.module.js';
-import { groundY, centreX, lateralOffset, STAGE_LENGTH, CORRIDOR, roadHeading, ROAD_HALF } from './track.js';
+import { groundY, centreX, lateralOffset, STAGE_LENGTH, CORRIDOR, roadHeading, roadCurvature, ROAD_HALF } from './track.js';
 import { mulberry32, clamp } from './util.js';
 import { dustSprite, canvasTexture } from './textures.js';
 
@@ -190,9 +190,9 @@ function butteGeometry(seed) {
   const geo = new THREE.CylinderGeometry(0.72, 1.0, 1, 11, 6);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
-  const strataA = new THREE.Color(0xb87450);
-  const strataB = new THREE.Color(0x8d4b32);
-  const strataC = new THREE.Color(0xd29a6c);
+  const strataA = new THREE.Color(0x8e4c30);
+  const strataB = new THREE.Color(0x5e2c1d);
+  const strataC = new THREE.Color(0xb87a4e);
   const tmp = new THREE.Color();
   const n = pos.count;
   for (let i = 0; i < n; i++) {
@@ -247,7 +247,7 @@ export function buildScenery(scene, tex) {
   for (let i = 0; i < 96; i++) {
     const z = -400 + rnd() * (STAGE_LENGTH + 900);
     const side = rnd() < 0.5 ? -1 : 1;
-    const dist = 190 + rnd() * 950;
+    const dist = 150 + rnd() * 620;
     const x = centreX(z) + side * dist;
     const wide = rnd() < 0.45;
     const h = wide ? 14 + rnd() * 26 : 30 + rnd() * 72;
@@ -380,10 +380,10 @@ export function buildScenery(scene, tex) {
   // ---- dry scrub tufts ----
   const bushGeo = new THREE.ConeGeometry(0.8, 1.3, 5);
   const bushMat = new THREE.MeshStandardMaterial({ color: 0x6d6b38, roughness: 1, flatShading: true });
-  const bushes = new THREE.InstancedMesh(bushGeo, bushMat, 900);
+  const bushes = new THREE.InstancedMesh(bushGeo, bushMat, 1400);
   const bc = new THREE.Color();
-  bushes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(900 * 3), 3);
-  for (let i = 0; i < 900; i++) {
+  bushes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(1400 * 3), 3);
+  for (let i = 0; i < 1400; i++) {
     const z = rnd() * STAGE_LENGTH;
     const side = rnd() < 0.5 ? -1 : 1;
     const dist = ROAD_HALF + 4 + rnd() * 160;
@@ -426,6 +426,63 @@ export function buildScenery(scene, tex) {
   flags.instanceMatrix.needsUpdate = true;
   flags.castShadow = true;
   group.add(flagPoles, flags);
+
+  // ---- utility poles marching along the stage ----
+  const poleM = new THREE.MeshStandardMaterial({ color: 0x6b5844, roughness: 0.95 });
+  const armM = new THREE.MeshStandardMaterial({ color: 0x4a3d30, roughness: 0.95 });
+  const poleGeo = new THREE.CylinderGeometry(0.16, 0.24, 9.5, 6);
+  const armGeo = new THREE.BoxGeometry(2.6, 0.16, 0.16);
+  const POLE_N = 34;
+  const poles = new THREE.InstancedMesh(poleGeo, poleM, POLE_N);
+  const arms = new THREE.InstancedMesh(armGeo, armM, POLE_N * 2);
+  for (let i = 0; i < POLE_N; i++) {
+    const z = 90 + i * ((STAGE_LENGTH - 160) / POLE_N);
+    const side = i % 2 === 0 ? -1 : 1;
+    const cx = centreX(z);
+    const hd = roadHeading(z);
+    const nx = Math.cos(hd), nz = -Math.sin(hd);
+    const x = cx + nx * side * (ROAD_HALF + 16), zz = z + nz * side * (ROAD_HALF + 16);
+    const y = groundY(x, zz);
+    m.makeTranslation(x, y + 4.75, zz);
+    poles.setMatrixAt(i, m);
+    q.setFromAxisAngle(up, -hd);
+    for (let k = 0; k < 2; k++) {
+      m.compose(new THREE.Vector3(x, y + 8.2 - k * 1.1, zz), q, new THREE.Vector3(1, 1, 1));
+      arms.setMatrixAt(i * 2 + k, m);
+    }
+  }
+  poles.instanceMatrix.needsUpdate = true;
+  arms.instanceMatrix.needsUpdate = true;
+  poles.castShadow = true;
+  group.add(poles, arms);
+
+  // ---- tyre stacks on the outside of the tighter corners ----
+  const tyreGeo = new THREE.TorusGeometry(0.55, 0.22, 6, 10);
+  const tyreMat = new THREE.MeshStandardMaterial({ color: 0x1c1a18, roughness: 0.95 });
+  const stackMats = [];
+  for (let z = 60; z < STAGE_LENGTH - 60; z += 9) {
+    const curv = roadCurvature(z);
+    if (Math.abs(curv) < 0.0042) continue;
+    const side = curv > 0 ? -1 : 1;
+    const cx = centreX(z);
+    const hd = roadHeading(z);
+    const nx = Math.cos(hd), nz = -Math.sin(hd);
+    const x = cx + nx * side * (ROAD_HALF + 2.9), zz = z + nz * side * (ROAD_HALF + 2.9);
+    const y = groundY(x, zz);
+    const height = 2 + Math.floor(rnd() * 2);
+    for (let k = 0; k < height; k++) {
+      q.setFromEuler(new THREE.Euler(Math.PI / 2, 0, rnd() * Math.PI));
+      m.compose(new THREE.Vector3(x, y + 0.24 + k * 0.44, zz), q, new THREE.Vector3(1, 1, 1));
+      stackMats.push(m.clone());
+    }
+  }
+  if (stackMats.length) {
+    const stacks = new THREE.InstancedMesh(tyreGeo, tyreMat, stackMats.length);
+    stackMats.forEach((mm, i) => stacks.setMatrixAt(i, mm));
+    stacks.instanceMatrix.needsUpdate = true;
+    stacks.castShadow = true;
+    group.add(stacks);
+  }
 
   scene.add(group);
   return group;
