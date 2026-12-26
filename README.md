@@ -5,6 +5,16 @@ a live position counter, speedometer, nitro boost and a results screen.
 
 **Play:** https://dakkarri.github.io/desert-rally/
 
+## Stages
+
+Two stages ship with the game, picked from the start screen:
+
+- **رالي الصحراء** — 5.2 km of open dunes, twelve corners, a rocky canyon section and a palm oasis.
+- **وادي الصخر** — 4.2 km of rock walls and tighter corners.
+
+The choice is remembered between sessions. Routes are data (`stages.js` + `route.js`), so more stages are
+added without touching the game loop.
+
 ## Controls
 
 | Action | Keys |
