@@ -14,6 +14,22 @@
   - the body, the four wheels and the two front steering pivots are kept as separate meshes so the
     wheels spin with speed and the front pair steers.
 
+## Additional car models — tevy.dev (CC0)
+
+Four more cars for the class-based car select, all from the same CC0 pipeline as the rally car above,
+each processed the same way (meshopt + KTX2 stripped, dequantised, textures dropped because every
+material is re-authored in three.js at run time).
+
+| Game file | Class | tevy.dev source | Licence |
+| --- | --- | --- | --- |
+| `rally-car.glb` | rally | https://tevy.dev/models/rally-car/v1/lod1.glb | CC0 1.0 |
+| `formula-car.glb` | formula | https://tevy.dev/models/formula-car/v1/lod1.glb | CC0 1.0 |
+| `sports-car.glb` | sports | https://tevy.dev/models/muscle-car/v1/lod1.glb | CC0 1.0 |
+| `classic-car.glb` | classic | https://tevy.dev/models/classic-coupe/v1/lod1.glb | CC0 1.0 |
+| `pickup-truck.glb` | pickup | https://tevy.dev/models/pickup-truck/v1/lod1.glb | CC0 1.0 |
+
+No attribution is required by CC0; it is given here anyway.
+
 ## Ground textures — Poly Haven
 
 All texture maps are **CC0 1.0** (public domain). Downloaded from https://polyhaven.com, resized to
