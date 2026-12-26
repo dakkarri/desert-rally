@@ -11,20 +11,68 @@ const NITRO_MAX = 90;
 
 const MODEL_URL = 'rally-car.glb';
 
+// The garage. Every car is a real CC0 glTF from tevy.dev (see CREDITS.md), built on the
+// same node/material conventions, so one loader handles all of them. `stats` are 1-5 and
+// only shape how the car feels in the select screen and the AI's pace; physics is shared.
+export const CARS = [
+  {
+    id: 'rally', url: 'rally-car.glb', name: 'رالي', cls: 'رالي',
+    paint: 0x2fb7c6, accent: 0x1b1f22,
+    stats: { speed: 3, grip: 4, accel: 3 },
+    blurb: 'الأفضل خارج الأسفلت وفوق المطبات، ثابتة في كل مرحلة.',
+    perf: { top: 72, offroad: 46, grip: 1.06, power: 1.00, mass: 1.00 }
+  },
+  {
+    id: 'formula', url: 'formula-car.glb', name: 'فورمولا', cls: 'فورمولا',
+    paint: 0xe0453c, accent: 0xf2f4f6,
+    stats: { speed: 5, grip: 5, accel: 5 },
+    blurb: 'الأسرع والأكثر تماسكاً على الطريق، وتكره الرمل.',
+    perf: { top: 78, offroad: 30, grip: 1.12, power: 1.10, mass: 0.86 }
+  },
+  {
+    id: 'sports', url: 'sports-car.glb', name: 'رياضية', cls: 'رياضية',
+    paint: 0xf0a01e, accent: 0x14181c,
+    stats: { speed: 4, grip: 4, accel: 4 },
+    blurb: 'متوازنة في كل شيء، خيار آمن للسباقات الطويلة.',
+    perf: { top: 75, offroad: 36, grip: 1.02, power: 1.04, mass: 1.02 }
+  },
+  {
+    id: 'classic', url: 'classic-car.glb', name: 'كلاسيكية', cls: 'كلاسيكية',
+    paint: 0x8f4f2a, accent: 0xe8dcc4,
+    stats: { speed: 3, grip: 2, accel: 2 },
+    blurb: 'ثقيلة ومائلة للانزلاق، ممتعة لكنها تحتاج يداً ثابتة.',
+    perf: { top: 70, offroad: 34, grip: 0.90, power: 0.96, mass: 1.08 }
+  },
+  {
+    id: 'pickup', url: 'pickup-truck.glb', name: 'بيك أب', cls: 'بيك أب',
+    paint: 0x3f7d4a, accent: 0x22262a,
+    stats: { speed: 2, grip: 3, accel: 2 },
+    blurb: 'بطيئة في الانطلاق لكنها لا تتوقف عن الدفع.',
+    perf: { top: 66, offroad: 44, grip: 0.96, power: 0.90, mass: 1.30 }
+  }
+];
+export function carById(id) {
+  return CARS.find((c) => c.id === id) || CARS[0];
+}
+
 // The glTF's 30 materials are grouped into a handful of shading families, so each car
 // draws in ~10 meshes for the shell and 2-3 per wheel instead of ~90 draw calls.
 const BUCKETS = {
-  paint:  ['paint_body'],
-  livery: ['livery_blue_body', 'livery_blue'],
-  dark:   ['trim_matte', 'trim_matte_body', 'panel_gap', 'panel_gap_body', 'interior', 'leather',
-           'flap', 'mud', 'mud_body', 'mud_light_body', 'backlight_body', 'bays', 'caliper'],
+  paint:  ['paint_body', 'paint_primary_body', 'paint_body.001'],
+  livery: ['livery_blue_body', 'livery_blue', 'paint_secondary_body', 'paint_accent_body',
+           'stripe_body', 'stripe'],
+  dark:   ['trim_matte', 'trim_matte_body', 'trim_matte_body.001', 'panel_gap', 'panel_gap_body',
+           'interior', 'leather', 'flap', 'mud', 'mud_body', 'mud_light_body', 'backlight_body',
+           'bays', 'caliper', 'carbon_body', 'dark_body', 'suit_body', 'helmet_body',
+           'bedliner_body', 'bumper_body', 'bumper', 'chassis', 'pad_body', 'plank_body',
+           'exhaust_body', 'titanium_body', 'bolt'],
   gloss:  ['trim_gloss', 'trim_gloss_body'],
-  metal:  ['chrome', 'cage', 'reflector', 'reflector_body', 'rim_machined'],
-  glass:  ['glass', 'mirror_glass'],
-  lightF: ['light_front', 'light_front_body'],
-  lightR: ['light_rear', 'light_rear_body', 'lamp_red', 'lamp_amber'],
-  rim:    ['rim_paint'],
-  tire:   ['tire']
+  metal:  ['chrome', 'chrome_body', 'cage', 'reflector', 'reflector_body', 'rim_machined'],
+  glass:  ['glass', 'mirror_glass', 'mirror_glass_body', 'mirror', 'screen', 'visor_body'],
+  lightF: ['light_front', 'light_front_body', 'lamp', 'rain_light_body'],
+  lightR: ['light_rear', 'light_rear_body', 'lamp_red', 'lamp_amber', 'lamp_amber_body', 'red', 'beacon'],
+  rim:    ['rim_paint', 'rim'],
+  tire:   ['tire', 'tyre']
 };
 const BUCKET_OF = {};
 for (const [bucket, names] of Object.entries(BUCKETS)) {
@@ -35,19 +83,33 @@ for (const [bucket, names] of Object.entries(BUCKETS)) {
 export const carAssets = { ready: false, template: null, error: null };
 
 const loader = new GLTFLoader();
+const templateCache = new Map();   // url -> Promise<template>
 
+// Loads (and caches) one car model. `carAssets` always mirrors the first model loaded so
+// existing callers keep working; the select screen uses the per-url cache.
 export function loadCarAssets(url = MODEL_URL) {
-  if (carAssets.pending) return carAssets.pending;
-  carAssets.pending = loader.loadAsync(url).then((gltf) => {
-    carAssets.template = buildTemplate(gltf.scene);
-    carAssets.ready = true;
-    return carAssets.template;
+  if (templateCache.has(url)) return templateCache.get(url);
+  const p = loader.loadAsync(url).then((gltf) => {
+    const tpl = buildTemplate(gltf.scene);
+    if (!carAssets.ready) { carAssets.template = tpl; carAssets.ready = true; }
+    p.__tpl = tpl;
+    return tpl;
   }).catch((err) => {
     carAssets.error = err;
-    console.error('car model failed to load', err);
+    console.error('car model failed to load', url, err);
     return null;
   });
-  return carAssets.pending;
+  templateCache.set(url, p);
+  return p;
+}
+
+export function loadCarModel(id) {
+  return loadCarAssets(carById(id).url);
+}
+
+export function cachedTemplate(id) {
+  const p = templateCache.get(carById(id).url);
+  return p ? p.__tpl || null : null;
 }
 
 // Flattens the loaded scene into geometry merged per shading family, in car-local space.
@@ -227,8 +289,8 @@ export function buildCarMesh(colorHex, accentHex = 0x1b1f22) {
 }
 
 // Adds the merged model geometry to an existing car group (called once the GLB is in).
-export function attachCarModel(car, colorHex, accentHex) {
-  const tpl = carAssets.template;
+export function attachCarModel(car, colorHex, accentHex, template) {
+  const tpl = template || carAssets.template;
   if (!tpl) return false;
   const ud = car.userData;
   const mats = ud.mats;
@@ -294,6 +356,10 @@ export class Car {
     this.squat = 0;          // nose lift under power / dive under braking
     this.brakeGlow = 0;
     this.baseMax = opts.maxSpeed || MAX_ONROAD;
+    this.offroadMax = opts.offroadMax || MAX_OFFROAD;
+    this.grip = opts.grip || 1;
+    this.power = opts.power || 1;
+    this.mass = opts.mass || 1;
     this.skill = opts.skill !== undefined ? opts.skill : 1;   // AI cornering care
     this.laneOffset = opts.laneOffset || 0;
     this.finished = false;
@@ -305,7 +371,7 @@ export class Car {
   // attach the real geometry once the model is available
   attachModel() {
     if (this.mesh.userData.modelLoaded) return true;
-    const ok = attachCarModel(this.mesh, this.color, this.accent);
+    const ok = attachCarModel(this.mesh, this.color, this.accent, this.template || null);
     if (ok && this.isPlayer && ACTIVE_STAGE && ACTIVE_STAGE.sky === 'night') this.addHeadlights();
     return ok;
   }
@@ -331,7 +397,7 @@ export class Car {
   get kmh() { return Math.abs(this.speed) * 3.6; }
 
   update(dt, input, dust) {
-    const maxSpeed = (this.offroad ? MAX_OFFROAD : this.baseMax);
+    const maxSpeed = (this.offroad ? this.offroadMax : this.baseMax);
     const throttle = input.throttle || 0;
     const brake = input.brake || 0;
     const steerIn = input.steer || 0;
@@ -344,7 +410,7 @@ export class Car {
     else this.nitro = Math.min(1, this.nitro + dt * 0.07);
 
     const topSpeed = maxSpeed * (this.nitroActive ? 1.25 : 1);
-    const accel = this.offroad ? 11 : (this.nitroActive ? 38 : 24);
+    const accel = (this.offroad ? 11 : (this.nitroActive ? 38 : 24)) * this.power;
     if (throttle > 0) {
       if (this.speed < topSpeed) this.speed += accel * throttle * dt;
     } else if (brake > 0) {
@@ -359,7 +425,7 @@ export class Car {
     const speedFactor = clamp(Math.abs(this.speed) / 26, 0, 1);
     const highSpeedDamp = lerp(1, 0.55, clamp(this.speed / MAX_ONROAD, 0, 1));
     this.steer = damp(this.steer, steerIn, 12, dt);
-    const turnRate = 1.35 * speedFactor * highSpeedDamp * (this.offroad ? 0.8 : 1);
+    const turnRate = 1.35 * speedFactor * highSpeedDamp * (this.offroad ? 0.8 : 1) * this.grip;
     this.heading += this.steer * turnRate * dt * (this.speed >= 0 ? 1 : -1);
 
     // move

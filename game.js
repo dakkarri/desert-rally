@@ -4,7 +4,7 @@ import { buildTrack, groundY, centreX, lateralOffset, collidersNear, STAGE_LENGT
 import { STAGES, saveStageId } from './stages.js';
 import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR, skyPalette } from './scenery.js';
 import { loadTextures } from './textures.js';
-import { Car, loadCarAssets } from './car.js';
+import { Car, CARS, carById, loadCarModel } from './car.js';
 import { aiInput } from './ai.js';
 import { Hud } from './hud.js';
 import { clamp, damp, lerp, wrapAngle } from './util.js';
@@ -59,26 +59,43 @@ const envMap = buildEnvironment(renderer, sky, SKY_MODE);
 scene.environment = envMap;
 
 // ---------- cars ----------
-const PLAYER_COLOR = 0x27a99c;   // teal, like the reference buggy
-const AI_COLORS = [0x8a2f1f, 0xb8862c, 0x3c4a55, 0x6d6f3a, 0x7a4a8c];
+const CAR_KEY = 'desertRally.car';
+function readCarId() {
+  const q = new URLSearchParams(location.search).get('car');   // ?car=formula wins, for sharing a race
+  if (q && CARS.some((c) => c.id === q)) return q;
+  try { const v = localStorage.getItem(CAR_KEY); if (v && CARS.some((c) => c.id === v)) return v; } catch (e) {}
+  return 'rally';
+}
+export function saveCarId(id) { try { localStorage.setItem(CAR_KEY, id); } catch (e) {} }
+const SELECTED_CAR = carById(readCarId());
 
 const player = new Car(scene, {
-  name: 'player', isPlayer: true, color: PLAYER_COLOR, accent: 0x14343a,
-  x: centreX(6), z: 6, heading: roadHeading(6), maxSpeed: 72
+  name: 'player', isPlayer: true, color: SELECTED_CAR.paint, accent: SELECTED_CAR.accent,
+  x: centreX(6), z: 6, heading: roadHeading(6),
+  maxSpeed: SELECTED_CAR.perf.top, offroadMax: SELECTED_CAR.perf.offroad,
+  grip: SELECTED_CAR.perf.grip, power: SELECTED_CAR.perf.power, mass: SELECTED_CAR.perf.mass
 });
+player.carId = SELECTED_CAR.id;
 
 const START_SLOTS = [
   { z: 70, lane: -4.0 }, { z: 122, lane: 4.5 }, { z: 178, lane: -1.5 },
   { z: 238, lane: 5.0 }, { z: 302, lane: -5.0 }
 ];
+// The field is mixed: every rival drives a different class from the garage, starting with
+// the classes the player did not pick, so no two cars on the grid look the same.
+const FIELD_ORDER = CARS.map((c) => c.id).filter((id) => id !== SELECTED_CAR.id);
 const opponents = START_SLOTS.map((slot, i) => {
+  const spec = carById(FIELD_ORDER[i % FIELD_ORDER.length]);
   const car = new Car(scene, {
-    name: 'ai' + (i + 1), color: AI_COLORS[i % AI_COLORS.length], accent: 0x1b1f22,
+    name: 'ai' + (i + 1), color: spec.paint, accent: spec.accent,
     x: centreX(slot.z) + slot.lane, z: slot.z, heading: roadHeading(slot.z),
-    maxSpeed: 70.5 + i * 2.1,
+    maxSpeed: Math.min(spec.perf.top, 70.5 + i * 2.1),
+    offroadMax: spec.perf.offroad, grip: spec.perf.grip * 0.99,
+    power: spec.perf.power, mass: spec.perf.mass,
     skill: 0.95 + i * 0.018,
     laneOffset: slot.lane
   });
+  car.carId = spec.id;
   car.phase = i * 1.9;
   return car;
 });
@@ -86,10 +103,17 @@ const cars = [player, ...opponents];
 
 const nitroFlames = cars.map((c) => createNitroFlames(c.mesh));
 
-loadCarAssets().then((tpl) => {
-  if (!tpl) return;
-  for (const c of cars) c.attachModel();
-});
+// Load each distinct car model once, then give it to every car that asked for it.
+for (const id of [...new Set(cars.map((c) => c.carId))]) {
+  loadCarModel(id).then((tpl) => {
+    if (!tpl) return;
+    for (const c of cars) {
+      if (c.carId !== id) continue;
+      c.template = tpl;
+      c.attachModel();
+    }
+  });
+}
 
 // ---------- hud / state ----------
 const hud = new Hud();
@@ -109,6 +133,27 @@ if (stageListEl) {
     stageListEl.appendChild(card);
   }
 }
+// ---------- car select ----------
+const carListEl = document.getElementById('carList');
+if (carListEl) {
+  for (const spec of CARS) {
+    const card = document.createElement('button');
+    card.className = 'carCard' + (spec.id === SELECTED_CAR.id ? ' sel' : '');
+    const bars = ['speed', 'grip', 'accel']
+      .map((k) => `<div class="carBar"><i style="width:${(spec.stats[k] / 5) * 100}%"></i></div>`)
+      .join('');
+    card.innerHTML = `<div class="carHead"><b>${spec.name}</b><span>${spec.cls}</span></div>`
+      + `<div class="carBars">${bars}</div>`
+      + `<div class="carBlurb">${spec.blurb}</div>`;
+    card.addEventListener('click', () => {
+      if (spec.id === SELECTED_CAR.id) return;
+      saveCarId(spec.id);
+      location.reload();
+    });
+    carListEl.appendChild(card);
+  }
+}
+
 const stageNameEl = document.getElementById('stageName');
 if (stageNameEl) stageNameEl.textContent = `${ACTIVE_STAGE.name} · ${(STAGE_LENGTH / 1000).toFixed(1)} كم`;
 const state = {
@@ -672,6 +717,13 @@ window.__game = {
   get state() { return { phase: state.phase, time: state.time, place: state.place, speed: player.kmh, z: player.pos.z, finishZ: FINISH_Z, nitro: player.nitro }; },
   get cars() { return cars.map(c => ({ name: c.name, z: +c.pos.z.toFixed(1), x: +c.pos.x.toFixed(1), kmh: +c.kmh.toFixed(1) })); },
   get hits() { return worldHits; },
+  car: () => SELECTED_CAR.id,
+  playerBox: () => {
+    const b = new THREE.Box3().setFromObject(player.mesh);
+    return { w: +(b.max.x - b.min.x).toFixed(2), h: +(b.max.y - b.min.y).toFixed(2), l: +(b.max.z - b.min.z).toFixed(2), minY: +b.min.y.toFixed(2) };
+  },
+  setCar: (id) => { saveCarId(id); location.reload(); },
+  garage: () => CARS.map((c) => ({ id: c.id, name: c.name, stats: c.stats })),
   start: startRace, restart,
   roadCentre: (z) => centreX(z),
   hint: () => {

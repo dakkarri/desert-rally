@@ -142,7 +142,29 @@
     backdrop-filter: blur(3px); transition: opacity 0.35s ease;
   }
   .overlay.hidden { opacity: 0; pointer-events: none; }
-  .card { width: min(92vw, 560px); padding: 30px 28px; text-align: center; }
+  .carList { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 6px; }
+  .carCard { grid-column: span 2; }
+  .carCard:nth-child(4) { grid-column: 2 / span 2; }
+  .carLegend { font-size: 10px; opacity: 0.5; letter-spacing: 0.5px; margin-bottom: 14px; }
+  .carCard {
+    display: flex; flex-direction: column; gap: 6px; text-align: right;
+    padding: 9px 10px 10px; border-radius: 11px; cursor: pointer; font-family: inherit;
+    background: rgba(0,0,0,0.32); border: 1px solid rgba(255,214,160,0.20);
+    color: #f7e2c6; transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .carCard:hover { border-color: rgba(255,200,140,0.55); }
+  .carCard.sel {
+    background: linear-gradient(180deg, rgba(255,159,61,0.26), rgba(255,159,61,0.08));
+    border-color: rgba(255,180,90,0.85);
+    box-shadow: 0 0 16px rgba(255,150,50,0.22) inset;
+  }
+  .carHead { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .carHead b { font-size: 15px; font-weight: 800; color: #ffe6c2; }
+  .carHead span { font-size: 10px; opacity: 0.6; letter-spacing: 0.5px; }
+  .carBars { display: flex; flex-direction: column; gap: 3px; }
+  .carBar { height: 4px; border-radius: 3px; background: rgba(255,255,255,0.13); overflow: hidden; }
+  .carBar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #ffb347, #ff7a2f); }
+  .carBlurb { font-size: 10px; line-height: 1.45; opacity: 0.72; }
   .card h1 { margin: 0 0 6px; font-size: 44px; letter-spacing: 1px; color: #ffe6c2; }
   .card h2 { margin: 0 0 16px; font-size: 15px; font-weight: 500; color: #f3c89a; opacity: 0.85; letter-spacing: 2px; }
   .stageListLabel { font-size: 12px; letter-spacing: 2px; color: #ffcf9c; opacity: 0.85; margin: 4px 0 8px; }
@@ -313,9 +335,12 @@
     </div>
     <div class="stageListLabel">اختر المرحلة</div>
     <div id="stageList" class="stageList"></div>
+    <div class="stageListLabel">اختر السيارة</div>
+    <div id="carList" class="carList"></div>
+    <div class="carLegend">الأشرطة: السرعة · التماسك · التسارع</div>
     <button id="startBtn">ابدأ السباق</button>
     <div class="foot">طريق صحراوي بطول 5.2 كم · خمسة منافسين · أسرع طريق للفوز: خُد المنعطفات من الداخل</div>
-    <div class="foot" id="creditNote">3D car: “Rally Car” — CC0 1.0 — tevy.dev · ground textures: Poly Haven — CC0</div>
+    <div class="foot" id="creditNote">5 cars: tevy.dev — CC0 1.0 · ground textures: Poly Haven — CC0 · three.js — MIT</div>
   </div>
 </div>
 
