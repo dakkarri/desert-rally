@@ -27,6 +27,26 @@ export const zoneAt = (z) => route.zoneAt(z);
 
 export function lateralOffset(x, z) { return x - centreX(z); }
 
+// ---------------------------------------------------------------- colliders
+// Roadside furniture the cars can hit. Cheap circle tests, bucketed by z, so a
+// car only ever checks the handful of objects around it.
+const COLLIDER_BIN = 60;
+const colliderBins = new Map();
+export function addCollider(x, z, r) {
+  const b = Math.floor(z / COLLIDER_BIN);
+  if (!colliderBins.has(b)) colliderBins.set(b, []);
+  colliderBins.get(b).push({ x, z, r });
+}
+export function collidersNear(z, out) {
+  out.length = 0;
+  const b = Math.floor(z / COLLIDER_BIN);
+  for (let i = b - 1; i <= b + 1; i++) {
+    const list = colliderBins.get(i);
+    if (list) for (const c of list) out.push(c);
+  }
+  return out;
+}
+
 function duneHeight(x, z, d) {
   const n = fbm2(x * 0.0065, z * 0.0065, 7, 4);
   const n2 = fbm2(x * 0.024, z * 0.024, 31, 3);
@@ -334,6 +354,7 @@ export function buildTrack(scene, tex) {
     mtx.compose(new THREE.Vector3(x, groundY(x, zz) + 0.55, zz), q, new THREE.Vector3(1, 1, 1));
     const bucket = (Math.floor(z / 2.6) % 2 === 0) ? 'w' : 'r';
     bPos[bucket].push(mtx.clone());
+    addCollider(x, zz, 1.25);
   }
   for (const [bucket, mat] of [['w', barrierWhite], ['r', barrierRed]]) {
     const list = bPos[bucket];
@@ -360,6 +381,7 @@ export function buildTrack(scene, tex) {
       const off = side * (ROAD_HALF + 2.3);
       const x = cx + nx * off, zz = z + nz * off;
       postPositions.push({ x, z: zz, y: groundY(x, zz) });
+      addCollider(x, zz, 0.28);
     }
   }
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, postPositions.length);

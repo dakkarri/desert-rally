@@ -1,6 +1,6 @@
 // Desert Rally 3D - main game loop.
 import * as THREE from './three.module.js';
-import { buildTrack, groundY, centreX, lateralOffset, STAGE_LENGTH, roadHeading } from './track.js';
+import { buildTrack, groundY, centreX, lateralOffset, collidersNear, STAGE_LENGTH, roadHeading } from './track.js';
 import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR } from './scenery.js';
 import { loadTextures } from './textures.js';
 import { Car, loadCarAssets } from './car.js';
@@ -245,6 +245,43 @@ function resolveCollisions() {
   }
 }
 
+// ---------- roadside furniture collisions ----------
+const nearColliders = [];
+const CAR_RADIUS = 1.05;
+let worldHits = 0;
+function resolveWorldCollisions(car) {
+  collidersNear(car.pos.z, nearColliders);
+  for (let i = 0; i < nearColliders.length; i++) {
+    const c = nearColliders[i];
+    const dx = car.pos.x - c.x;
+    const dz = car.pos.z - c.z;
+    const minD = c.r + CAR_RADIUS;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > minD * minD || d2 < 1e-6) continue;
+    const d = Math.sqrt(d2);
+    const nx = dx / d, nz = dz / d;
+    const depth = minD - d;
+    // hard shove out of the object
+    car.pos.x += nx * depth;
+    car.pos.z += nz * depth;
+    const impact = Math.abs(car.speed);
+    // speed cost grows with how fast you hit it; a scrape is cheap, a square hit hurts
+    const hitStrength = Math.min(1, depth / 0.9);
+    car.speed *= (1 - 0.42 * hitStrength);
+    // kick back toward the road, plus a little spin
+    car.pushX = (car.pushX || 0) + nx * (2 + impact * 0.22);
+    car.pushZ = (car.pushZ || 0) + nz * (2 + impact * 0.22);
+    car.pushSpin = (car.pushSpin || 0) + (Math.random() - 0.5) * 0.9;
+    worldHits++;
+    if (car.isPlayer) {
+      camShake = Math.max(camShake, 0.12 + Math.min(0.5, impact / 60));
+      audio.impact(0.35 + Math.min(0.5, impact / 70));
+      sparks.burst(car.pos.x, car.pos.y + 0.7, car.pos.z, 8 + Math.min(16, impact * 0.3), impact * 0.5);
+      dust.emit(car.pos.x, car.pos.y + 0.3, car.pos.z, 1.6, 1.2, 1.8);
+    }
+  }
+}
+
 // ---------- camera ----------
 const camForward = new THREE.Vector3();
 const camPos = new THREE.Vector3(player.pos.x, player.pos.y + 7, player.pos.z - 13);
@@ -379,7 +416,10 @@ function step(dt) {
     }
   }
 
-  if (racing) resolveCollisions();
+  if (racing) {
+    resolveCollisions();
+    for (const c of cars) resolveWorldCollisions(c);
+  }
 
   // integrate the shove impulses from contact: sideways slide, drift back, settle
   for (const c of cars) {
@@ -582,6 +622,7 @@ if (settingsEl && new URLSearchParams(location.search).has('settings')) { settin
 window.__game = {
   get state() { return { phase: state.phase, time: state.time, place: state.place, speed: player.kmh, z: player.pos.z, finishZ: FINISH_Z, nitro: player.nitro }; },
   get cars() { return cars.map(c => ({ name: c.name, z: +c.pos.z.toFixed(1), x: +c.pos.x.toFixed(1), kmh: +c.kmh.toFixed(1) })); },
+  get hits() { return worldHits; },
   start: startRace, restart,
   roadCentre: (z) => centreX(z),
   hint: () => {

@@ -1,6 +1,6 @@
 // Sky, sun, atmosphere, rocks, palms, mesas, dust.
 import * as THREE from './three.module.js';
-import { groundY, centreX, lateralOffset, STAGE_LENGTH, CORRIDOR, roadHeading, roadCurvature, zoneAt, ROAD_HALF } from './track.js';
+import { groundY, centreX, lateralOffset, STAGE_LENGTH, CORRIDOR, roadHeading, roadCurvature, zoneAt, addCollider, ROAD_HALF } from './track.js';
 import { mulberry32, clamp } from './util.js';
 import { dustSprite, canvasTexture } from './textures.js';
 
@@ -322,6 +322,7 @@ export function buildScenery(scene, tex) {
     q.setFromEuler(euler);
     m.compose(p, q, s);
     rocks.setMatrixAt(i, m);
+    if (dist < ROAD_HALF + 26 && sc > 0.7) addCollider(x, z, sc * 0.85);
   }
   rocks.instanceMatrix.needsUpdate = true;
   rocks.castShadow = true;
@@ -359,6 +360,7 @@ export function buildScenery(scene, tex) {
     const { z, side, dist } = spot;
     const x = centreX(z) + side * dist;
     palms.push({ x, z, y: groundY(x, z), lean: (rnd() - 0.5) * 0.22, yaw: rnd() * Math.PI * 2, sc: 0.8 + rnd() * 0.55 });
+    if (dist < ROAD_HALF + 24) addCollider(x, z, 0.55);
   }
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, palms.length);
   const fronds = new THREE.InstancedMesh(frondGeo, frondMat, palms.length * 7);
@@ -536,6 +538,7 @@ export function buildScenery(scene, tex) {
         new THREE.Vector3(x, y + h * 0.42, zz), qq, new THREE.Vector3(w, h, w * (0.6 + rnd() * 0.6))
       );
       wallGeos.push(mm);
+      addCollider(x, zz, w * 0.62);
     }
   }
   if (wallGeos.length) {
