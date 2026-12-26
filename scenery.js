@@ -1,6 +1,6 @@
 // Sky, sun, atmosphere, rocks, palms, mesas, dust.
 import * as THREE from './three.module.js';
-import { groundY, centreX, lateralOffset, STAGE_LENGTH, CORRIDOR, roadHeading, roadCurvature, ROAD_HALF } from './track.js';
+import { groundY, centreX, lateralOffset, STAGE_LENGTH, CORRIDOR, roadHeading, roadCurvature, zoneAt, ROAD_HALF } from './track.js';
 import { mulberry32, clamp } from './util.js';
 import { dustSprite, canvasTexture } from './textures.js';
 
@@ -247,11 +247,13 @@ export function buildScenery(scene, tex) {
   for (let i = 0; i < 96; i++) {
     const z = -400 + rnd() * (STAGE_LENGTH + 900);
     const side = rnd() < 0.5 ? -1 : 1;
-    const dist = 150 + rnd() * 620;
+    const zone = zoneAt(z);
+    const canyon = zone === 'canyon';
+    const dist = canyon ? (70 + rnd() * 240) : (150 + rnd() * 620);
     const x = centreX(z) + side * dist;
-    const wide = rnd() < 0.45;
-    const h = wide ? 14 + rnd() * 26 : 30 + rnd() * 72;
-    const r = wide ? 34 + rnd() * 60 : 14 + rnd() * 34;
+    const wide = rnd() < (canyon ? 0.25 : 0.45);
+    const h = canyon ? (34 + rnd() * 70) : (wide ? 14 + rnd() * 26 : 30 + rnd() * 72);
+    const r = canyon ? (16 + rnd() * 30) : (wide ? 34 + rnd() * 60 : 14 + rnd() * 34);
     p.set(x, groundY(x, z) + h * 0.40, z);
     s.set(r, h, r * (0.7 + rnd() * 0.8));
     euler.set(0, rnd() * Math.PI * 2, 0);
@@ -340,12 +342,23 @@ export function buildScenery(scene, tex) {
   });
   const frondGeo = new THREE.PlaneGeometry(2.6, 5.0);
   const palms = [];
-  for (let i = 0; i < 34; i++) {
-    const z = 60 + rnd() * (STAGE_LENGTH - 120);
+  const palmSpots = [];
+  for (let z = 60; z < STAGE_LENGTH - 60; z += 26) {
+    const zone = zoneAt(z);
+    // oasis: dense clusters close to the road; dunes: a rare lone palm
+    const chance = zone === 'oasis' ? 0.85 : (zone === 'canyon' ? 0.04 : 0.12);
+    if (rnd() > chance) continue;
     const side = rnd() < 0.5 ? -1 : 1;
-    const dist = ROAD_HALF + 12 + rnd() * 70;
+    const dist = ROAD_HALF + (zone === 'oasis' ? 8 + rnd() * 26 : 16 + rnd() * 70);
+    palmSpots.push({ z, side, dist });
+    if (zone === 'oasis' && rnd() < 0.7) {
+      palmSpots.push({ z: z + (rnd() - 0.5) * 14, side, dist: dist + (rnd() - 0.5) * 12 });
+    }
+  }
+  for (const spot of palmSpots) {
+    const { z, side, dist } = spot;
     const x = centreX(z) + side * dist;
-    palms.push({ x, z, y: groundY(x, z), lean: (rnd() - 0.5) * 0.22, yaw: rnd() * Math.PI * 2, sc: 0.8 + rnd() * 0.5 });
+    palms.push({ x, z, y: groundY(x, z), lean: (rnd() - 0.5) * 0.22, yaw: rnd() * Math.PI * 2, sc: 0.8 + rnd() * 0.55 });
   }
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, palms.length);
   const fronds = new THREE.InstancedMesh(frondGeo, frondMat, palms.length * 7);
@@ -482,6 +495,56 @@ export function buildScenery(scene, tex) {
     stacks.instanceMatrix.needsUpdate = true;
     stacks.castShadow = true;
     group.add(stacks);
+  }
+
+  // ---- canyon walls: rock slabs close to the road where the zone says canyon ----
+  const wallGeos = [];
+  // the boulder material uses vertex colours; a plain box has none, so build a
+  // separate material for the walls or they render black
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xb98a68, roughness: 0.95, metalness: 0.0 });
+  if (tex && tex.rock && tex.rock.map) {
+    wallMat.map = tex.rock.map.clone();
+    wallMat.map.repeat.set(2, 2);
+    wallMat.map.needsUpdate = true;
+  }
+  if (tex && tex.rock && tex.rock.normalMap) { wallMat.normalMap = tex.rock.normalMap; wallMat.normalScale.set(1.1, 1.1); }
+  const wallGeo = new THREE.BoxGeometry(1, 1, 1, 2, 3, 2);
+  {
+    const pos = wallGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
+      const n = 1 + 0.16 * Math.sin(px * 5.3 + py * 2.1) + 0.12 * Math.cos(pz * 4.7 - py * 3.3);
+      pos.setXYZ(i, px * n, py, pz * n);
+    }
+    wallGeo.computeVertexNormals();
+  }
+  for (let z = 40; z < STAGE_LENGTH - 40; z += 22) {
+    if (zoneAt(z) !== 'canyon') continue;
+    for (const side of [-1, 1]) {
+      if (rnd() < 0.25) continue;
+      const cx = centreX(z);
+      const hd = roadHeading(z);
+      const nx = Math.cos(hd), nz = -Math.sin(hd);
+      const dist = ROAD_HALF + 15 + rnd() * 30;
+      const x = cx + nx * side * dist, zz = z + nz * side * dist;
+      const h = 8 + rnd() * 14;
+      const w = 7 + rnd() * 12;
+      const y = groundY(x, zz);
+      const e = new THREE.Euler(0, rnd() * Math.PI, (rnd() - 0.5) * 0.08);
+      const qq = new THREE.Quaternion().setFromEuler(e);
+      const mm = new THREE.Matrix4().compose(
+        new THREE.Vector3(x, y + h * 0.42, zz), qq, new THREE.Vector3(w, h, w * (0.6 + rnd() * 0.6))
+      );
+      wallGeos.push(mm);
+    }
+  }
+  if (wallGeos.length) {
+    const walls = new THREE.InstancedMesh(wallGeo, wallMat, wallGeos.length);
+    wallGeos.forEach((mm, i) => walls.setMatrixAt(i, mm));
+    walls.instanceMatrix.needsUpdate = true;
+    walls.castShadow = true;
+    walls.receiveShadow = true;
+    group.add(walls);
   }
 
   scene.add(group);

@@ -212,6 +212,23 @@ function resolveCollisions() {
         a.pos.x -= nx * push; a.pos.z -= nz * push;
         b.pos.x += nx * push; b.pos.z += nz * push;
         const rel = Math.abs(a.speed - b.speed);
+        // momentum transfer: both cars get shoved along the contact normal, the one
+        // that was hit harder also gets a sideways kick and a spin impulse
+        const force = clamp(3.0 + rel * 0.75, 3.0, 18.0);
+        const aHit = Math.abs(a.speed) >= Math.abs(b.speed);
+        const pushA = force * (aHit ? 0.55 : 1.0);
+        const pushB = force * (aHit ? 1.0 : 0.55);
+        a.pushX = (a.pushX || 0) - nx * pushA;
+        a.pushZ = (a.pushZ || 0) - nz * pushA;
+        b.pushX = (b.pushX || 0) + nx * pushB;
+        b.pushZ = (b.pushZ || 0) + nz * pushB;
+        // sideways component of the contact kicks the car into a slide
+        const tangent = -nz * (a.isPlayer ? 1 : -1);
+        a.pushSpin = (a.pushSpin || 0) + tangent * force * 0.020 * (aHit ? 0.6 : 1.2);
+        b.pushSpin = (b.pushSpin || 0) - tangent * force * 0.020 * (aHit ? 1.2 : 0.6);
+        if (aHit) { b.speed *= 0.90; a.speed *= 0.975; }
+        else { a.speed *= 0.90; b.speed *= 0.975; }
+        dust.emit((a.pos.x + b.pos.x) * 0.5, (a.pos.y + b.pos.y) * 0.5 + 0.3, (a.pos.z + b.pos.z) * 0.5, 2.4, 1.4, 2.2);
         if (a.isPlayer || b.isPlayer) {
           player.speed *= 0.985;
           hud.message('احترس!', 600);
@@ -363,6 +380,29 @@ function step(dt) {
   }
 
   if (racing) resolveCollisions();
+
+  // integrate the shove impulses from contact: sideways slide, drift back, settle
+  for (const c of cars) {
+    if (c.pushX === undefined) { c.pushX = 0; c.pushZ = 0; c.pushSpin = 0; continue; }
+    if (Math.abs(c.pushX) < 0.01 && Math.abs(c.pushZ) < 0.01 && Math.abs(c.pushSpin) < 0.001) {
+      c.pushX = 0; c.pushZ = 0; c.pushSpin = 0; continue;
+    }
+    c.pos.x += c.pushX * dt;
+    c.pos.z += c.pushZ * dt;
+    c.heading += c.pushSpin * dt;
+    const decay = Math.exp(-2.6 * dt);
+    c.pushX *= decay;
+    c.pushZ *= decay;
+    c.pushSpin *= Math.exp(-3.2 * dt);
+    // never let a shove throw a car off the world
+    const off = lateralOffset(c.pos.x, c.pos.z);
+    if (Math.abs(off) > 70) {
+      c.pos.x = centreX(c.pos.z) + Math.sign(off) * 70;
+      c.pushX = 0;
+    }
+    c.mesh.position.copy(c.pos);
+    c.mesh.rotation.y = c.heading;
+  }
 
   audio.update(player.speed, player.nitroActive, player.offroad, dt);
   streaks.update(dt, Math.abs(player.speed));
