@@ -86,6 +86,18 @@ const SKY_MODES = {
   }
 };
 
+// Weather is stage data too: it only bends the atmosphere (fog, sun, cloud, airborne dust),
+// never the physics, so a sandstorm changes how the stage reads, not how it drives.
+export const WEATHERS = {
+  clear: { label: 'صافٍ', fogMul: 1.00, tint: null, sunMul: 1.00, cloudAdd: 0.00, dustMul: 1.0, air: 0 },
+  wind:  { label: 'رياح مغبرة', fogMul: 1.75, tint: 0xd9a06a, sunMul: 0.86, cloudAdd: 0.10, dustMul: 1.7, air: 900 },
+  storm: { label: 'عاصفة رملية', fogMul: 3.10, tint: 0xc98a4e, sunMul: 0.62, cloudAdd: 0.18, dustMul: 2.6, air: 2600 }
+};
+
+export function weatherPreset(name) {
+  return WEATHERS[name] || WEATHERS.clear;
+}
+
 export function skyPalette(mode) {
   return SKY_MODES[mode] || SKY_MODES.evening;
 }
@@ -112,8 +124,10 @@ function skyUniforms(mode = 'evening') {
   };
 }
 
-export function buildSky(scene, mode = STAGE_SKY_MODE) {
+export function buildSky(scene, mode = STAGE_SKY_MODE, weather = 'clear') {
   const uniforms = skyUniforms(mode);
+  const wx = weatherPreset(weather);
+  uniforms.cloudAmount.value = Math.min(1, uniforms.cloudAmount.value + wx.cloudAdd);
   const mat = new THREE.ShaderMaterial({
     uniforms,
     side: THREE.BackSide,
@@ -158,9 +172,10 @@ export function buildEnvironment(renderer, skyMesh, mode = STAGE_SKY_MODE) {
   return rt.texture;
 }
 
-export function buildLights(scene, mode = STAGE_SKY_MODE) {
+export function buildLights(scene, mode = STAGE_SKY_MODE, weather = 'clear') {
   const pal = skyPalette(mode);
-  const sun = new THREE.DirectionalLight(pal.sunColor, pal.sunIntensity);
+  const wx = weatherPreset(weather);
+  const sun = new THREE.DirectionalLight(pal.sunColor, pal.sunIntensity * wx.sunMul);
   sun.position.copy(SUN_DIR).multiplyScalar(260);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -175,7 +190,7 @@ export function buildLights(scene, mode = STAGE_SKY_MODE) {
   scene.add(sun);
   scene.add(sun.target);
 
-  const hemi = new THREE.HemisphereLight(pal.hemiSky, pal.hemiGround, pal.hemiIntensity);
+  const hemi = new THREE.HemisphereLight(pal.hemiSky, pal.hemiGround, pal.hemiIntensity * (0.6 + 0.4 * wx.sunMul));
   scene.add(hemi);
   const amb = new THREE.AmbientLight(pal.ambient, pal.ambientIntensity);
   scene.add(amb);
@@ -690,5 +705,62 @@ export class Dust {
     this.geo.attributes.size.needsUpdate = true;
     this.geo.attributes.alpha.needsUpdate = true;
     if (this._tintDirty) { this.geo.attributes.tint.needsUpdate = true; this._tintDirty = false; }
+  }
+}
+
+
+// Airborne sand: a coarse particle shell that rides along with the camera, so a windy or
+// stormy stage has grit in the air without a per-frame cost that scales with the map.
+export class AirDust {
+  constructor(scene, count = 900, colour = 0xd8a878) {
+    this.count = count;
+    this.radius = 90;
+    this.pos = new Float32Array(count * 3);
+    this.seed = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      this.pos[i * 3] = (Math.random() - 0.5) * this.radius * 2;
+      this.pos[i * 3 + 1] = Math.random() * 22 + 0.4;
+      this.pos[i * 3 + 2] = (Math.random() - 0.5) * this.radius * 2;
+      this.seed[i] = Math.random();
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
+    this.mat = new THREE.PointsMaterial({
+      size: 0.85, map: dustSprite(4), transparent: true, depthWrite: false,
+      opacity: 0.0, color: new THREE.Color(colour), sizeAttenuation: true,
+      blending: THREE.NormalBlending
+    });
+    this.points = new THREE.Points(g, this.mat);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 3;
+    scene.add(this.points);
+    this.time = 0;
+    this.target = 0;
+  }
+
+  setDensity(n) { this.target = n; }
+
+  update(dt, camPos, wind = 1) {
+    this.time += dt;
+    const want = Math.min(1, this.target / 900);
+    this.mat.opacity += (want * 0.5 - this.mat.opacity) * Math.min(1, dt * 1.5);
+    this.points.visible = this.mat.opacity > 0.01;
+    if (!this.points.visible) return;
+    const p = this.pos;
+    const cx = camPos.x, cz = camPos.z, cy = camPos.y;
+    for (let i = 0; i < this.count; i++) {
+      const i3 = i * 3;
+      p[i3] += (14 + this.seed[i] * 12) * wind * dt;          // wind blows across the road
+      p[i3 + 1] += Math.sin(this.time * 1.7 + this.seed[i] * 9) * 1.6 * dt;
+      p[i3 + 2] -= (5 + this.seed[i] * 9) * wind * dt;
+      // wrap the shell around the camera so the air is always full
+      if (p[i3] - cx > this.radius) p[i3] -= this.radius * 2;
+      if (p[i3] - cx < -this.radius) p[i3] += this.radius * 2;
+      if (p[i3 + 2] - cz > this.radius) p[i3 + 2] -= this.radius * 2;
+      if (p[i3 + 2] - cz < -this.radius) p[i3 + 2] += this.radius * 2;
+      if (p[i3 + 1] - cy > 24) p[i3 + 1] = cy + 0.4;
+      if (p[i3 + 1] - cy < -2) p[i3 + 1] = cy + 22;
+    }
+    this.points.geometry.attributes.position.needsUpdate = true;
   }
 }

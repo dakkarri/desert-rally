@@ -9,6 +9,8 @@ export const STAGES = [
     length: 5200,
     biome: 'desert',
     sky: 'evening',
+    weather: 'clear',
+    weather: 'wind',
     route: {
       length: 5200,
       baseY: 0,
@@ -88,6 +90,7 @@ export const STAGES = [
     length: 4800,
     biome: 'desert',
     sky: 'night',
+    weather: 'clear',
     route: {
       length: 4800,
       baseY: 0,

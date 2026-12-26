@@ -2,7 +2,7 @@
 import * as THREE from './three.module.js';
 import { buildTrack, groundY, centreX, lateralOffset, collidersNear, STAGE_LENGTH, roadHeading, ACTIVE_STAGE } from './track.js';
 import { STAGES, saveStageId } from './stages.js';
-import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR, skyPalette } from './scenery.js';
+import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR, skyPalette, weatherPreset, AirDust } from './scenery.js';
 import { loadTextures } from './textures.js';
 import { Car, CARS, carById, loadCarModel } from './car.js';
 import { aiInput } from './ai.js';
@@ -27,8 +27,11 @@ renderer.toneMappingExposure = 1.02;
 
 const SKY_MODE = ACTIVE_STAGE.sky || 'evening';
 const skyPal = skyPalette(SKY_MODE);
+const WEATHER_ID = new URLSearchParams(location.search).get('weather') || ACTIVE_STAGE.weather || 'clear';
+const WX = weatherPreset(WEATHER_ID);
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(skyPal.fog, skyPal.fogDensity);
+const fogColor = WX.tint ? new THREE.Color(skyPal.fog).lerp(new THREE.Color(WX.tint), 0.45) : new THREE.Color(skyPal.fog);
+scene.fog = new THREE.FogExp2(fogColor.getHex(), skyPal.fogDensity * WX.fogMul);
 
 const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.4, 4000);
 
@@ -42,8 +45,8 @@ const music = new MusicPlayer(document.getElementById('playerHost'));
 // PBR maps (CC0, Poly Haven). Never throws: missing files fall back to flat materials.
 const tex = await loadTextures();
 
-const sky = buildSky(scene, SKY_MODE);
-const lights = buildLights(scene, SKY_MODE);
+const sky = buildSky(scene, SKY_MODE, WEATHER_ID);
+const lights = buildLights(scene, SKY_MODE, WEATHER_ID);
 // cool fill that follows the chase camera and only lights the cars (layer 1),
 // so the paint keeps a readable shape even when the sun is behind the car
 const carFill = new THREE.DirectionalLight(0x9fc2e8, 0.6);
@@ -55,6 +58,9 @@ postfx.setSize(window.innerWidth, window.innerHeight);
 const trackMeshes = buildTrack(scene, tex);
 buildScenery(scene, tex);
 const dust = new Dust(scene, 2200);
+dust.intensity = WX.dustMul;
+const airDust = new AirDust(scene, 900, WX.tint || 0xd8a878);
+airDust.setDensity(WX.air);
 const envMap = buildEnvironment(renderer, sky, SKY_MODE);
 scene.environment = envMap;
 
@@ -155,7 +161,7 @@ if (carListEl) {
 }
 
 const stageNameEl = document.getElementById('stageName');
-if (stageNameEl) stageNameEl.textContent = `${ACTIVE_STAGE.name} · ${(STAGE_LENGTH / 1000).toFixed(1)} كم`;
+if (stageNameEl) stageNameEl.textContent = `${ACTIVE_STAGE.name} · ${(STAGE_LENGTH / 1000).toFixed(1)} كم · ${WX.label}`;
 const state = {
   phase: 'intro',      // intro | countdown | racing | finished
   time: 0,
@@ -537,6 +543,7 @@ function step(dt) {
   lights.sun.target.position.set(player.pos.x, player.pos.y, player.pos.z);
 
   dust.update(dt);
+  airDust.update(dt, camera.position, WX.air > 1500 ? 1.7 : 1.0);
   sparks.update(dt);
   for (let i = 0; i < cars.length; i++) nitroFlames[i].update(dt, cars[i]);
   if (sky.userData && sky.userData.uniforms) sky.userData.uniforms.time.value += dt;
