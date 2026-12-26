@@ -2,7 +2,7 @@
 import * as THREE from './three.module.js';
 import { GLTFLoader } from './GLTFLoader.js';
 import { mergeGeometries } from './BufferGeometryUtils.js';
-import { groundY, lateralOffset, ROAD_HALF, roadHeading } from './track.js';
+import { groundY, lateralOffset, ROAD_HALF, roadHeading, ACTIVE_STAGE } from './track.js';
 import { clamp, damp, wrapAngle, lerp } from './util.js';
 
 const MAX_ONROAD = 72;      // m/s  (~259 km/h)
@@ -305,7 +305,27 @@ export class Car {
   // attach the real geometry once the model is available
   attachModel() {
     if (this.mesh.userData.modelLoaded) return true;
-    return attachCarModel(this.mesh, this.color, this.accent);
+    const ok = attachCarModel(this.mesh, this.color, this.accent);
+    if (ok && this.isPlayer && ACTIVE_STAGE && ACTIVE_STAGE.sky === 'night') this.addHeadlights();
+    return ok;
+  }
+
+  // Night stages: two headlight beams plus a dim cool fill so the car reads.
+  // No shadows on the beams, so the shadow budget does not change.
+  addHeadlights() {
+    if (this.headlights) return;
+    this.headlights = [];
+    for (const side of [-0.62, 0.62]) {
+      const beam = new THREE.SpotLight(0xfff0cf, 110, 130, 0.40, 0.7, 1.0);
+      beam.position.set(side, 0.78, 1.9);
+      beam.target.position.set(side * 1.9, -0.7, 46);
+      this.mesh.add(beam);
+      this.mesh.add(beam.target);
+      this.headlights.push(beam);
+    }
+    const fill = new THREE.PointLight(0x9fb6ff, 14, 16, 1.4);
+    fill.position.set(0, 3.4, -3.2);
+    this.mesh.add(fill);
   }
 
   get kmh() { return Math.abs(this.speed) * 3.6; }
