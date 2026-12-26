@@ -382,9 +382,10 @@ export class Car {
     if (this.headlights) return;
     this.headlights = [];
     for (const side of [-0.62, 0.62]) {
-      const beam = new THREE.SpotLight(0xfff0cf, 110, 130, 0.40, 0.7, 1.0);
-      beam.position.set(side, 0.78, 1.9);
-      beam.target.position.set(side * 1.9, -0.7, 46);
+      // penumbra stays small so the pool has a readable cut-off instead of a soft blob
+      const beam = new THREE.SpotLight(0xfff2d6, 190, 95, 0.30, 0.18, 1.25);
+      beam.position.set(side, 0.80, 1.9);
+      beam.target.position.set(side * 2.4, -1.05, 34);
       this.mesh.add(beam);
       this.mesh.add(beam.target);
       this.headlights.push(beam);

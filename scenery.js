@@ -12,7 +12,7 @@ export const SKY_HORIZON = 0xffa768;
 
 const SKY_FRAG = `
   uniform vec3 topColor, midColor, horizonColor, groundColor, sunColor, sunDir, hazeColor;
-  uniform float time, cloudAmount, sunPower;
+  uniform float time, cloudAmount, sunPower, starAmount, discPower, discGain, halo;
   varying vec3 vDir;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -43,11 +43,22 @@ const SKY_FRAG = `
     float band = exp(-abs(h) * 12.0);
     col = mix(col, hazeColor, band * 0.55);
 
-    // sun disc + bloom halo
-    col += sunColor * pow(sd, 2200.0) * 14.0 * sunPower;
-    col += sunColor * pow(sd, 90.0) * 0.55 * sunPower;
+    // disc + bloom halo. discPower is huge for a sun (hard rim) and much smaller for a
+    // moon, which needs a soft edge and a wide halo instead of a cut-out circle.
+    col += sunColor * pow(sd, discPower) * discGain * sunPower;
+    col += sunColor * pow(sd, discPower * 0.05) * halo * sunPower;
     col += sunColor * pow(sd, 8.0) * 0.16 * sunPower;
     col += sunColor * pow(sd, 2.2) * 0.05 * sunPower;
+
+    // stars: a sparse hash grid in direction space, only above the horizon
+    if (starAmount > 0.001) {
+      vec3 cell = floor(d * 260.0);
+      float r1 = hash(cell.xy * 0.31 + cell.z * 7.13);
+      float r2 = hash(cell.zy * 0.57 + cell.x * 3.71);
+      float star = smoothstep(0.9962, 0.9995, r1) * smoothstep(0.02, 0.30, h);
+      float tw = 0.65 + 0.35 * sin(time * 1.7 + r2 * 40.0);
+      col += vec3(0.86, 0.92, 1.0) * star * tw * starAmount * 1.8;
+    }
 
     // high cirrus, lit from below by the low sun
     if (h > 0.012) {
@@ -76,13 +87,15 @@ const SKY_MODES = {
     top: 0x14284f, mid: 0x6b5c8c, horizon: 0xff9d5c, ground: 0x6b432a, haze: 0xffcf9c,
     sun: 0xffe0b4, sunPower: 1.0, cloud: 0.75, fog: 0xe0a072, fogDensity: 0.00165,
     sunColor: 0xffbd85, sunIntensity: 4.4, hemiSky: 0xa8c4ff, hemiGround: 0xc98a52,
-    hemiIntensity: 0.75, ambient: 0x5a4a6a, ambientIntensity: 0.35, exposure: 1.02
+    hemiIntensity: 0.75, ambient: 0x5a4a6a, ambientIntensity: 0.35, exposure: 1.02,
+    stars: 0.0, discPower: 2200.0, discGain: 14.0, halo: 0.55
   },
   night: {
     top: 0x04070f, mid: 0x0b1730, horizon: 0x1d2b46, ground: 0x0a0d14, haze: 0x24344f,
     sun: 0xbfd0ff, sunPower: 0.35, cloud: 0.28, fog: 0x101a2c, fogDensity: 0.0021,
     sunColor: 0x9fb6ff, sunIntensity: 0.55, hemiSky: 0x1b2c50, hemiGround: 0x0d1018,
-    hemiIntensity: 0.40, ambient: 0x1a2642, ambientIntensity: 0.30, exposure: 1.35
+    hemiIntensity: 0.40, ambient: 0x1a2642, ambientIntensity: 0.30, exposure: 1.35,
+    stars: 1.6, discPower: 1500.0, discGain: 2.4, halo: 0.26
   }
 };
 
@@ -120,7 +133,11 @@ function skyUniforms(mode = 'evening') {
     sunColor: { value: new THREE.Color(p.sun) },
     time: { value: 0 },
     cloudAmount: { value: p.cloud },
-    sunPower: { value: p.sunPower }
+    sunPower: { value: p.sunPower },
+    starAmount: { value: p.stars || 0 },
+    discPower: { value: p.discPower || 2200 },
+    discGain: { value: p.discGain || 14 },
+    halo: { value: p.halo !== undefined ? p.halo : 0.55 }
   };
 }
 
@@ -633,7 +650,7 @@ export class Dust {
         void main() {
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           float dist = max(-mv.z, 0.5);
-          gl_PointSize = clamp(size * 340.0 / dist, 2.0, 260.0);
+          gl_PointSize = clamp(size * 340.0 / dist, 2.0, 78.0);
           gl_Position = projectionMatrix * mv;
           float depthFade = clamp(1.0 - (dist - 70.0) / 480.0, 0.0, 1.0);
           float nearFade = smoothstep(1.5, 6.0, dist);
@@ -726,7 +743,7 @@ export class AirDust {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     this.mat = new THREE.PointsMaterial({
-      size: 0.85, map: dustSprite(4), transparent: true, depthWrite: false,
+      size: 0.42, map: dustSprite(4), transparent: true, depthWrite: false,
       opacity: 0.0, color: new THREE.Color(colour), sizeAttenuation: true,
       blending: THREE.NormalBlending
     });
@@ -743,7 +760,7 @@ export class AirDust {
   update(dt, camPos, wind = 1) {
     this.time += dt;
     const want = Math.min(1, this.target / 900);
-    this.mat.opacity += (want * 0.5 - this.mat.opacity) * Math.min(1, dt * 1.5);
+    this.mat.opacity += (want * 0.34 - this.mat.opacity) * Math.min(1, dt * 1.5);
     this.points.visible = this.mat.opacity > 0.01;
     if (!this.points.visible) return;
     const p = this.pos;
@@ -760,6 +777,12 @@ export class AirDust {
       if (p[i3 + 2] - cz < -this.radius) p[i3 + 2] += this.radius * 2;
       if (p[i3 + 1] - cy > 24) p[i3 + 1] = cy + 0.4;
       if (p[i3 + 1] - cy < -2) p[i3 + 1] = cy + 22;
+      // keep grit out of the camera's face: a grain 2 m away would read as a dinner plate
+      const dx = p[i3] - cx, dz = p[i3 + 2] - cz;
+      if (dx * dx + dz * dz < 64) {
+        p[i3] += dx >= 0 ? 8 : -8;
+        p[i3 + 2] += dz >= 0 ? 8 : -8;
+      }
     }
     this.points.geometry.attributes.position.needsUpdate = true;
   }

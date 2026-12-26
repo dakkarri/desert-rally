@@ -78,14 +78,18 @@ export function dustSprite(seed = 3) {
   return canvasTexture(128, 128, (ctx, w, h) => {
     const img = ctx.createImageData(w, h);
     const rnd = mulberry(seed);
+    const h2 = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7 + seed) * 43758.5453; return n - Math.floor(n); };
+    const vnoise = (x, y) => {
+      const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+      const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+      const a = h2(xi, yi), b = h2(xi + 1, yi), c = h2(xi, yi + 1), d = h2(xi + 1, yi + 1);
+      return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
+    };
     const oct = [];
-    for (let i = 0; i < 4; i++) oct.push({ f: Math.pow(2, i) * 2.4, a: 1 / Math.pow(1.9, i), o: rnd() * 10 });
+    for (let i = 0; i < 4; i++) oct.push({ f: Math.pow(2, i) * 3.1, a: 1 / Math.pow(1.9, i) });
     const noise = (x, y) => {
       let v = 0, n = 0;
-      for (const o of oct) {
-        v += o.a * (Math.sin((x * o.f + o.o) * 3.1) * Math.cos((y * o.f - o.o) * 2.7) * 0.5 + 0.5);
-        n += o.a;
-      }
+      for (const o of oct) { v += o.a * vnoise(x * o.f, y * o.f); n += o.a; }
       return v / n;
     };
     for (let y = 0; y < h; y++) {
