@@ -1,11 +1,17 @@
 // Desert Rally 3D - main game loop.
 import * as THREE from './three.module.js';
-import { buildTrack, groundY, centreX, lateralOffset, STAGE_LENGTH, roadHeading } from './track.js';
-import { buildSky, buildLights, buildScenery, Dust, SUN_DIR } from './scenery.js';
-import { Car } from './car.js';
+import { buildTrack, groundY, centreX, lateralOffset, collidersNear, STAGE_LENGTH, roadHeading, ACTIVE_STAGE } from './track.js';
+import { STAGES, saveStageId } from './stages.js';
+import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR } from './scenery.js';
+import { loadTextures } from './textures.js';
+import { Car, loadCarAssets } from './car.js';
 import { aiInput } from './ai.js';
 import { Hud } from './hud.js';
 import { clamp, damp, lerp, wrapAngle } from './util.js';
+import { GameAudio } from './audio.js';
+import { MusicPlayer, parseMusicLink } from './embeds.js';
+import { createFlare, createStreaks, createSparks, createNitroFlames } from './effects.js';
+import { PostFX } from './postfx.js';
 
 const FINISH_Z = STAGE_LENGTH - 20;
 
@@ -20,15 +26,35 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0xecbb8c, 200, 700);
+scene.fog = new THREE.FogExp2(FOG_COLOR, 0.00165);
 
 const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.4, 4000);
 
+scene.add(camera);
+const streaks = createStreaks(camera);
+const sparks = createSparks(scene);
+const flare = createFlare();
+const audio = new GameAudio();
+const music = new MusicPlayer(document.getElementById('playerHost'));
+
+// PBR maps (CC0, Poly Haven). Never throws: missing files fall back to flat materials.
+const tex = await loadTextures();
+
 const sky = buildSky(scene);
 const lights = buildLights(scene);
-const trackMeshes = buildTrack(scene);
-buildScenery(scene);
-const dust = new Dust(scene, 900);
+// cool fill that follows the chase camera and only lights the cars (layer 1),
+// so the paint keeps a readable shape even when the sun is behind the car
+const carFill = new THREE.DirectionalLight(0x9fc2e8, 0.6);
+carFill.layers.set(1);
+scene.add(carFill);
+scene.add(carFill.target);
+const postfx = new PostFX(renderer, scene, camera);
+postfx.setSize(window.innerWidth, window.innerHeight);
+const trackMeshes = buildTrack(scene, tex);
+buildScenery(scene, tex);
+const dust = new Dust(scene, 2200);
+const envMap = buildEnvironment(renderer, sky);
+scene.environment = envMap;
 
 // ---------- cars ----------
 const PLAYER_COLOR = 0x27a99c;   // teal, like the reference buggy
@@ -55,15 +81,40 @@ const opponents = START_SLOTS.map((slot, i) => {
   return car;
 });
 const cars = [player, ...opponents];
+const nitroFlames = cars.map((c) => createNitroFlames(c.mesh));
+
+loadCarAssets().then((tpl) => {
+  if (!tpl) return;
+  for (const c of cars) c.attachModel();
+});
 
 // ---------- hud / state ----------
 const hud = new Hud();
+
+// ---------- stage select ----------
+const stageListEl = document.getElementById('stageList');
+if (stageListEl) {
+  for (const st of STAGES) {
+    const card = document.createElement('button');
+    card.className = 'stageCard' + (st.id === ACTIVE_STAGE.id ? ' sel' : '');
+    card.innerHTML = `<b>${st.name}</b><span>${(st.length / 1000).toFixed(1)} كم · ${st.subtitle || ''}</span>`;
+    card.addEventListener('click', () => {
+      if (st.id === ACTIVE_STAGE.id) return;
+      saveStageId(st.id);
+      location.reload();
+    });
+    stageListEl.appendChild(card);
+  }
+}
+const stageNameEl = document.getElementById('stageName');
+if (stageNameEl) stageNameEl.textContent = `${ACTIVE_STAGE.name} · ${(STAGE_LENGTH / 1000).toFixed(1)} كم`;
 const state = {
   phase: 'intro',      // intro | countdown | racing | finished
   time: 0,
   countdown: 0,
   place: cars.length,
   best: null,
+  topSpeed: 0,
   lastFrame: performance.now(),
   paused: false
 };
@@ -110,11 +161,15 @@ document.getElementById('restartBtn').addEventListener('click', restart);
 function resetCars() {
   player.pos.set(centreX(6), groundY(centreX(6), 6), 6);
   player.heading = roadHeading(6);
+  player.gridX = player.pos.x; player.gridY = player.pos.y; player.gridZ = player.pos.z;
+  player.gridHeading = player.heading;
   player.speed = 0; player.nitro = 1; player.finished = false; player.steer = 0;
   opponents.forEach((car, i) => {
     const slot = START_SLOTS[i];
     car.pos.set(centreX(slot.z) + slot.lane, groundY(centreX(slot.z) + slot.lane, slot.z), slot.z);
     car.heading = roadHeading(slot.z);
+    car.gridX = car.pos.x; car.gridY = car.pos.y; car.gridZ = car.pos.z;
+    car.gridHeading = car.heading;
     car.speed = 0; car.finished = false; car.finishTime = 0;
   });
   for (const c of cars) { c.mesh.position.copy(c.pos); c.mesh.rotation.y = c.heading; }
@@ -126,16 +181,19 @@ function startRace() {
   state.phase = 'countdown';
   state.countdown = 3.4;
   state.time = 0;
+  state.topSpeed = 0;
   hud.hideResults();
   hud.message('استعد...', 0);
 }
 
 function restart() {
+  document.getElementById('intro').classList.add('hidden');
   hud.hideResults();
   resetCars();
   state.phase = 'countdown';
   state.countdown = 3.4;
   state.time = 0;
+  state.topSpeed = 0;
   hud.message('استعد...', 0);
 }
 
@@ -144,10 +202,11 @@ function finishRace() {
   player.finished = true;
   player.finishTime = state.time;
   const place = computePlace();
+  state.finalPlace = place;
   if (!state.best || state.time < state.best) state.best = state.time;
   hud.message('', 1);
   hud.clearMessage();
-  hud.showResults(place, cars.length, state.time, state.best);
+  hud.showResults(place, cars.length, state.time, state.best, state.topSpeed || 0);
 }
 
 function computePlace() {
@@ -172,9 +231,32 @@ function resolveCollisions() {
         a.pos.x -= nx * push; a.pos.z -= nz * push;
         b.pos.x += nx * push; b.pos.z += nz * push;
         const rel = Math.abs(a.speed - b.speed);
+        // momentum transfer: both cars get shoved along the contact normal, the one
+        // that was hit harder also gets a sideways kick and a spin impulse
+        const force = clamp(3.0 + rel * 0.75, 3.0, 18.0);
+        const aHit = Math.abs(a.speed) >= Math.abs(b.speed);
+        const pushA = force * (aHit ? 0.55 : 1.0);
+        const pushB = force * (aHit ? 1.0 : 0.55);
+        a.pushX = (a.pushX || 0) - nx * pushA;
+        a.pushZ = (a.pushZ || 0) - nz * pushA;
+        b.pushX = (b.pushX || 0) + nx * pushB;
+        b.pushZ = (b.pushZ || 0) + nz * pushB;
+        // sideways component of the contact kicks the car into a slide
+        const tangent = -nz * (a.isPlayer ? 1 : -1);
+        a.pushSpin = (a.pushSpin || 0) + tangent * force * 0.020 * (aHit ? 0.6 : 1.2);
+        b.pushSpin = (b.pushSpin || 0) - tangent * force * 0.020 * (aHit ? 1.2 : 0.6);
+        if (aHit) { b.speed *= 0.90; a.speed *= 0.975; }
+        else { a.speed *= 0.90; b.speed *= 0.975; }
+        dust.emit((a.pos.x + b.pos.x) * 0.5, (a.pos.y + b.pos.y) * 0.5 + 0.3, (a.pos.z + b.pos.z) * 0.5, 2.4, 1.4, 2.2);
         if (a.isPlayer || b.isPlayer) {
           player.speed *= 0.985;
           hud.message('احترس!', 600);
+          audio.impact(0.5 + Math.min(0.5, rel / 20));
+          camShake = Math.max(camShake, 0.18 + Math.min(0.45, rel / 26));
+          sparks.burst(
+            (a.pos.x + b.pos.x) * 0.5, (a.pos.y + b.pos.y) * 0.5 + 0.6, (a.pos.z + b.pos.z) * 0.5,
+            10 + Math.min(22, rel * 1.6), rel
+          );
         }
         a.speed *= 0.995; b.speed *= 0.995;
       }
@@ -182,44 +264,130 @@ function resolveCollisions() {
   }
 }
 
+// ---------- roadside furniture collisions ----------
+const nearColliders = [];
+const CAR_RADIUS = 1.05;
+let worldHits = 0;
+function resolveWorldCollisions(car) {
+  collidersNear(car.pos.z, nearColliders);
+  for (let i = 0; i < nearColliders.length; i++) {
+    const c = nearColliders[i];
+    const dx = car.pos.x - c.x;
+    const dz = car.pos.z - c.z;
+    const minD = c.r + CAR_RADIUS;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > minD * minD || d2 < 1e-6) continue;
+    const d = Math.sqrt(d2);
+    const nx = dx / d, nz = dz / d;
+    const depth = minD - d;
+    // hard shove out of the object
+    car.pos.x += nx * depth;
+    car.pos.z += nz * depth;
+    const impact = Math.abs(car.speed);
+    // speed cost grows with how fast you hit it; a scrape is cheap, a square hit hurts
+    const hitStrength = Math.min(1, depth / 0.9);
+    car.speed *= (1 - 0.42 * hitStrength);
+    // kick back toward the road, plus a little spin
+    car.pushX = (car.pushX || 0) + nx * (2 + impact * 0.22);
+    car.pushZ = (car.pushZ || 0) + nz * (2 + impact * 0.22);
+    car.pushSpin = (car.pushSpin || 0) + (Math.random() - 0.5) * 0.9;
+    worldHits++;
+    if (car.isPlayer) {
+      camShake = Math.max(camShake, 0.12 + Math.min(0.5, impact / 60));
+      audio.impact(0.35 + Math.min(0.5, impact / 70));
+      sparks.burst(car.pos.x, car.pos.y + 0.7, car.pos.z, 8 + Math.min(16, impact * 0.3), impact * 0.5);
+      dust.emit(car.pos.x, car.pos.y + 0.3, car.pos.z, 1.6, 1.2, 1.8);
+    }
+  }
+}
+
 // ---------- camera ----------
+const camForward = new THREE.Vector3();
 const camPos = new THREE.Vector3(player.pos.x, player.pos.y + 7, player.pos.z - 13);
 const camLook = new THREE.Vector3();
 let camShake = 0;
 
 function updateCamera(dt) {
   const speedT = clamp(player.speed / 72, 0, 1.3);
-  const back = 8.6 + speedT * 1.9;
-  const height = 3.9 + speedT * 0.9;
+
+  // ---- cinematic sweep while the lights count down ----
+  if (state.phase === 'countdown') {
+    const t = clamp(1 - state.countdown / 3.4, 0, 1);
+    const ease = t * t * (3 - 2 * t);
+    const ang = lerp(Math.PI * 0.30, Math.PI * 1.0, ease);
+    const radius = lerp(10.5, 7.4, ease);
+    const height = lerp(3.6, 2.7, ease);
+    const cx = player.pos.x + Math.sin(player.heading + ang) * radius;
+    const cz = player.pos.z + Math.cos(player.heading + ang) * radius;
+    const gy = groundY(cx, cz) + 1.6;
+    camPos.x = damp(camPos.x, cx, 4.5, dt);
+    camPos.y = damp(camPos.y, Math.max(height + player.pos.y, gy), 4.5, dt);
+    camPos.z = damp(camPos.z, cz, 4.5, dt);
+    camera.position.copy(camPos);
+    camLook.set(player.pos.x, player.pos.y + 1.0, player.pos.z);
+    camera.lookAt(camLook);
+    camera.rotation.z += Math.sin(t * Math.PI) * 0.035;
+    const fovC = lerp(52, 62, ease);
+    if (Math.abs(camera.fov - fovC) > 0.05) {
+      camera.fov = damp(camera.fov, fovC, 4, dt);
+      camera.updateProjectionMatrix();
+    }
+    sky.position.copy(camera.position);
+    carFill.position.copy(camera.position);
+    carFill.target.position.copy(player.pos);
+    carFill.target.updateMatrixWorld();
+    return;
+  }
+
+  const back = 6.7 + speedT * 1.15;
+  const height = 2.8 + speedT * 0.6;
   const fx = Math.sin(player.heading), fz = Math.cos(player.heading);
   tmpV.set(player.pos.x - fx * back, player.pos.y + height, player.pos.z - fz * back);
   // keep the camera above the ground
-  const gy = groundY(tmpV.x, tmpV.z) + 2.2;
+  const gy = groundY(tmpV.x, tmpV.z) + 2.0;
   if (tmpV.y < gy) tmpV.y = gy;
-  const lambda = 6.5 + speedT * 3;
+  const lambda = 6.5 + speedT * 3.2;
   camPos.x = damp(camPos.x, tmpV.x, lambda, dt);
   camPos.y = damp(camPos.y, tmpV.y, lambda, dt);
   camPos.z = damp(camPos.z, tmpV.z, lambda, dt);
   camera.position.copy(camPos);
 
-  camLook.set(player.pos.x + fx * 22, player.pos.y + 2.3, player.pos.z + fz * 22);
-  if (camShake > 0.001) {
-    camLook.x += (Math.random() - 0.5) * camShake;
-    camLook.y += (Math.random() - 0.5) * camShake;
+  // look-ahead: aim down the road centre so corners open up before you reach them
+  const lookDist = 15 + speedT * 26;
+  const lz = player.pos.z + lookDist;
+  const straightX = player.pos.x + fx * lookDist;
+  const lx = lerp(straightX, centreX(lz), 0.62);
+  camLook.set(lx, player.pos.y + 1.55 + speedT * 0.45, lz);
+
+  const jitter = camShake * 1.5 + speedT * speedT * 0.05 + (player.nitroActive ? 0.035 : 0);
+  if (jitter > 0.001) {
+    camLook.x += (Math.random() - 0.5) * jitter;
+    camLook.y += (Math.random() - 0.5) * jitter;
     camShake *= 0.9;
   }
   camera.lookAt(camLook);
-  camera.rotation.z += -player.steer * 0.035 * clamp(player.speed / 60, 0, 1);
-  const fov = 66 + speedT * 14 + (player.nitroActive ? 4 : 0);
+  // speed lean: bank into the corner, plus the body roll of the car
+  camera.rotation.z += -player.steer * 0.075 * clamp(player.speed / 55, 0, 1)
+    + player.roll * 0.4;
+  const fov = 63 + speedT * 17 + (player.nitroActive ? 6 : 0);
   if (Math.abs(camera.fov - fov) > 0.05) {
     camera.fov = damp(camera.fov, fov, 3, dt);
     camera.updateProjectionMatrix();
   }
   sky.position.copy(camera.position);
+  carFill.position.copy(camera.position);
+  carFill.target.position.copy(player.pos);
+  carFill.target.updateMatrixWorld();
 }
 
 // ---------- loop ----------
 let frames = 0, fpsTime = 0;
+// adaptive quality state
+let manualQuality = false;      // set when the player picks a level by hand
+let lowStreak = 0;              // consecutive slow windows
+let autoDrops = 0;              // automatic downgrades this session
+const bootAt = performance.now();
+let lastFps = 60;
 
 function step(dt) {
   if (state.phase === 'countdown') {
@@ -246,27 +414,74 @@ function step(dt) {
     keys.add('up');
     if (player.nitro > 0.4) keys.add('nitro'); else keys.delete('nitro');
   }
-  const input = racing ? playerInput() : { throttle: 0, brake: 0, steer: 0, nitro: false };
-  if (!racing) { player.speed = 0; player.nitro = Math.min(1, player.nitro + dt * 0.15); }
-  player.update(dt, input, dust);
-  player.speed = Math.max(player.speed, 0);
+  if (racing) {
+    player.update(dt, playerInput(), dust);
+    player.speed = Math.max(player.speed, 0);
+  } else {
+    // hold the grid: no rolling backwards while the lights count down
+    player.speed = 0;
+    player.steer = 0;
+    player.pos.set(player.gridX, player.gridY, player.gridZ);
+    player.heading = player.gridHeading;
+    player.mesh.position.copy(player.pos);
+    player.mesh.rotation.set(0, player.heading, 0);
+    player.nitro = Math.min(1, player.nitro + dt * 0.15);
+  }
   if (player.nitroActive) camShake = Math.max(camShake, 0.06);
 
   for (const car of opponents) {
-    const ai = racing ? aiInput(car, state.time, cars) : { throttle: 0, brake: 0, steer: 0, nitro: false };
-    if (!racing) car.speed = 0;
-    car.update(dt, ai, dust);
+    if (racing) {
+      car.update(dt, aiInput(car, state.time, cars), dust);
+    } else {
+      car.speed = 0;
+      car.pos.set(car.gridX, car.gridY, car.gridZ);
+      car.heading = car.gridHeading;
+      car.mesh.position.copy(car.pos);
+      car.mesh.rotation.set(0, car.heading, 0);
+    }
   }
 
-  if (racing) resolveCollisions();
+  if (racing) {
+    resolveCollisions();
+    for (const c of cars) resolveWorldCollisions(c);
+  }
 
-  const place = computePlace();
+  // integrate the shove impulses from contact: sideways slide, drift back, settle
+  for (const c of cars) {
+    if (c.pushX === undefined) { c.pushX = 0; c.pushZ = 0; c.pushSpin = 0; continue; }
+    if (Math.abs(c.pushX) < 0.01 && Math.abs(c.pushZ) < 0.01 && Math.abs(c.pushSpin) < 0.001) {
+      c.pushX = 0; c.pushZ = 0; c.pushSpin = 0; continue;
+    }
+    c.pos.x += c.pushX * dt;
+    c.pos.z += c.pushZ * dt;
+    c.heading += c.pushSpin * dt;
+    const decay = Math.exp(-2.6 * dt);
+    c.pushX *= decay;
+    c.pushZ *= decay;
+    c.pushSpin *= Math.exp(-3.2 * dt);
+    // never let a shove throw a car off the world
+    const off = lateralOffset(c.pos.x, c.pos.z);
+    if (Math.abs(off) > 70) {
+      c.pos.x = centreX(c.pos.z) + Math.sign(off) * 70;
+      c.pushX = 0;
+    }
+    c.mesh.position.copy(c.pos);
+    c.mesh.rotation.y = c.heading;
+  }
+
+  audio.update(player.speed, player.nitroActive, player.offroad, dt);
+  streaks.update(dt, Math.abs(player.speed));
+
+  const place = state.phase === 'finished' ? state.finalPlace : computePlace();
   state.place = place;
   hud.setRank(place, cars.length);
   hud.setSpeed(player.kmh);
-  hud.setDistance(Math.max(0, FINISH_Z - player.pos.z));
-  hud.setNitro(player.nitro);
+  const remaining = Math.max(0, FINISH_Z - player.pos.z);
+  hud.setDistance(remaining, 1 - remaining / FINISH_Z);
+  hud.setNitro(player.nitro, player.nitroActive);
   hud.setTime(state.time);
+  hud.setCars([player, ...opponents], FINISH_Z);
+  if (racing) state.topSpeed = Math.max(state.topSpeed || 0, player.kmh);
 
   if (racing && player.pos.z >= FINISH_Z) finishRace();
 
@@ -274,6 +489,9 @@ function step(dt) {
   lights.sun.target.position.set(player.pos.x, player.pos.y, player.pos.z);
 
   dust.update(dt);
+  sparks.update(dt);
+  for (let i = 0; i < cars.length; i++) nitroFlames[i].update(dt, cars[i]);
+  if (sky.userData && sky.userData.uniforms) sky.userData.uniforms.time.value += dt;
   if (DEBUG_CAM === 'top') {
     camera.position.set(player.pos.x, player.pos.y + 90, player.pos.z - 70);
     camera.lookAt(player.pos.x, player.pos.y, player.pos.z + 40);
@@ -282,14 +500,36 @@ function step(dt) {
   }
 }
 
+const sunScreen = new THREE.Vector3();
+const horizonPt = new THREE.Vector3();
+
+// Where the sun and the horizon sit on screen this frame: the composite pass uses
+// both for the light shafts, the haze band and the far-field softening.
+function sunScreenState() {
+  camera.getWorldDirection(camForward);
+  const facing = clamp(camForward.dot(SUN_DIR), 0, 1);
+  sunScreen.copy(SUN_DIR).multiplyScalar(1200).add(camera.position).project(camera);
+  const inFront = sunScreen.z < 1;
+  horizonPt.set(camForward.x, 0, camForward.z).normalize().multiplyScalar(4000).add(camera.position);
+  horizonPt.y = camera.position.y;
+  horizonPt.project(camera);
+  return {
+    sunUV: { x: sunScreen.x * 0.5 + 0.5, y: sunScreen.y * 0.5 + 0.5 },
+    sunVis: inFront ? facing : 0,
+    horizonY: clamp(horizonPt.y * 0.5 + 0.5, 0.05, 0.95)
+  };
+}
+
 function tick(now) {
   requestAnimationFrame(tick);
-  let dt = clamp((now - state.lastFrame) / 1000, 0, 0.05);
+  let dt = clamp((now - state.lastFrame) / 1000, 0, 0.1);
   state.lastFrame = now;
   if (FIXED_DT) dt = FIXED_DT;
   if (FREEZE) dt = 0;
   step(dt);
-  renderer.render(scene, camera);
+  const sunState = sunScreenState();
+  postfx.render(dt, { speed: player.kmh, nitro: player.nitroActive, ...sunState });
+  flare.render(renderer, camera, SUN_DIR, clamp(camForward.dot(SUN_DIR), 0, 1) * 1.2);
 
   if (DEBUG_CAM) {
     const el = document.getElementById('err');
@@ -304,10 +544,31 @@ function tick(now) {
   frames++; fpsTime += dt;
   if (fpsTime > 2) {
     const fps = frames / fpsTime;
-    const pr = renderer.getPixelRatio();
-    if (fps < 40 && pr > 1) renderer.setPixelRatio(Math.max(1, pr - 0.15));
-    else if (fps > 58 && pr < Math.min(window.devicePixelRatio || 1, 1.5)) renderer.setPixelRatio(Math.min(pr + 0.1, 1.5));
+    lastFps = fps;
     frames = 0; fpsTime = 0;
+    const warm = (performance.now() - bootAt) < 4500;   // ignore shader/texture warm-up
+    const pr = renderer.getPixelRatio();
+    if (FORCE_Q != null || warm) {
+      // quality pinned for render checks, or still loading
+    } else if (manualQuality) {
+      // an explicit choice is never overridden; only a quiet hint is offered
+      const hint = document.getElementById('qualityHint');
+      if (hint) {
+        const slow = fps < 40;
+        hint.textContent = slow ? 'الإطارات ' + Math.round(fps) + ' — تقدر تنزل الجودة لو حابب' : '';
+        hint.classList.toggle('show', slow);
+      }
+    } else {
+      if (fps < 40) lowStreak++; else lowStreak = 0;
+      // three slow windows in a row (~6 s) before acting, and at most two auto drops
+      if (lowStreak >= 3 && autoDrops < 2) {
+        if (postfx.level > 1) { setQuality(postfx.level - 1); autoDrops++; }
+        else if (pr > 1) { renderer.setPixelRatio(Math.max(1, pr - 0.15)); autoDrops++; }
+        lowStreak = 0;
+      } else if (fps > 58 && pr < Math.min(window.devicePixelRatio || 1, 1.5)) {
+        renderer.setPixelRatio(Math.min(pr + 0.1, 1.5));
+      }
+    }
   }
 }
 
@@ -315,12 +576,99 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  postfx.setSize(window.innerWidth, window.innerHeight);
 });
+
+// ---------- graphics quality ----------
+function setQuality(level) {
+  level = clamp(Math.round(level), 0, 3);
+  window.__qualityLevel = level;
+  postfx.setLevel(level);
+  dust.setIntensity(level === 0 ? 0.5 : (level === 1 ? 0.7 : 1));
+  const sel = document.getElementById('qualitySel');
+  if (sel && parseInt(sel.value, 10) !== level) sel.value = String(level);
+}
+const FORCE_Q = new URLSearchParams(location.search).has('q')
+  ? parseInt(new URLSearchParams(location.search).get('q'), 10) : null;
+setQuality(FORCE_Q != null ? FORCE_Q : 2);
+
+// ---------- audio + settings ----------
+const initAudio = () => { audio.init(); };
+window.addEventListener('pointerdown', initAudio, { once: true });
+window.addEventListener('keydown', initAudio, { once: true });
+
+const settingsEl = document.getElementById('settings');
+if (settingsEl) {
+  const settingsEl = document.getElementById('settings');
+  const musicToggle = document.getElementById('musicToggle');
+  const musicStatus = document.getElementById('musicStatus');
+  const playerWrap = document.getElementById('playerWrap');
+  const musicVolEl = document.getElementById('musicVol');
+  const sfxToggle = document.getElementById('sfxToggle');
+  const sfxVolEl = document.getElementById('sfxVol');
+  let musicLoaded = false;
+
+  document.getElementById('gearBtn').addEventListener('click', () => {
+    audio.init();
+    settingsEl.classList.toggle('hidden');
+    if (!settingsEl.classList.contains('hidden')) keys.clear();
+  });
+  document.getElementById('settingsClose').addEventListener('click', () => settingsEl.classList.add('hidden'));
+
+  musicToggle.addEventListener('change', () => {
+    audio.init();
+    if (musicToggle.checked) {
+      if (!musicLoaded) {
+        musicStatus.className = '';
+        musicStatus.textContent = 'الصق رابط يوتيوب أو سبوتيفاي ثم اضغط شغّل';
+        musicToggle.checked = false;
+        return;
+      }
+      music.play();
+      playerWrap.classList.add('on');
+    } else {
+      music.pause();
+    }
+  });
+
+  document.getElementById('musicLoad').addEventListener('click', () => {
+    audio.init();
+    const raw = document.getElementById('musicUrl').value;
+    const target = parseMusicLink(raw);
+    if (target.error) {
+      musicStatus.className = '';
+      musicStatus.textContent = 'الرابط غير معروف — الصق رابط يوتيوب (فيديو أو قائمة) أو سبوتيفاي';
+      return;
+    }
+    music.load(target);
+    musicLoaded = true;
+    music.setVolume(parseInt(musicVolEl.value, 10) / 100);
+    musicToggle.checked = true;
+    music.play();
+    playerWrap.classList.add('on');
+    musicStatus.className = 'ok';
+    musicStatus.textContent = target.kind === 'youtube'
+      ? 'يوتيوب جاهز — الصوت من شريط صوت الموسيقى'
+      : 'سبوتيفاي جاهز — اضغط تشغيل داخل المشغّل، صوته من أزراره';
+  });
+
+  musicVolEl.addEventListener('input', () => music.setVolume(parseInt(musicVolEl.value, 10) / 100));
+  sfxToggle.addEventListener('change', () => { audio.init(); audio.setSfx(sfxToggle.checked); });
+  const qualitySel = document.getElementById('qualitySel');
+  if (qualitySel) qualitySel.addEventListener('change', () => {
+    manualQuality = true;
+    lowStreak = 0;
+    setQuality(parseInt(qualitySel.value, 10));
+  });
+  sfxVolEl.addEventListener('input', () => { audio.init(); audio.setSfxVol(parseInt(sfxVolEl.value, 10) / 100); });
+}
+if (settingsEl && new URLSearchParams(location.search).has('settings')) { settingsEl.classList.remove('hidden'); }
 
 // debug/verification hook
 window.__game = {
   get state() { return { phase: state.phase, time: state.time, place: state.place, speed: player.kmh, z: player.pos.z, finishZ: FINISH_Z, nitro: player.nitro }; },
   get cars() { return cars.map(c => ({ name: c.name, z: +c.pos.z.toFixed(1), x: +c.pos.x.toFixed(1), kmh: +c.kmh.toFixed(1) })); },
+  get hits() { return worldHits; },
   start: startRace, restart,
   roadCentre: (z) => centreX(z),
   hint: () => {
