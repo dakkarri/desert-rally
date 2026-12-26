@@ -142,7 +142,29 @@
     backdrop-filter: blur(3px); transition: opacity 0.35s ease;
   }
   .overlay.hidden { opacity: 0; pointer-events: none; }
-  .card { width: min(92vw, 560px); padding: 30px 28px; text-align: center; }
+  .carList { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 6px; }
+  .carCard { grid-column: span 2; }
+  .carCard:nth-child(4) { grid-column: 2 / span 2; }
+  .carLegend { font-size: 10px; opacity: 0.5; letter-spacing: 0.5px; margin-bottom: 14px; }
+  .carCard {
+    display: flex; flex-direction: column; gap: 6px; text-align: right;
+    padding: 9px 10px 10px; border-radius: 11px; cursor: pointer; font-family: inherit;
+    background: rgba(0,0,0,0.32); border: 1px solid rgba(255,214,160,0.20);
+    color: #f7e2c6; transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .carCard:hover { border-color: rgba(255,200,140,0.55); }
+  .carCard.sel {
+    background: linear-gradient(180deg, rgba(255,159,61,0.26), rgba(255,159,61,0.08));
+    border-color: rgba(255,180,90,0.85);
+    box-shadow: 0 0 16px rgba(255,150,50,0.22) inset;
+  }
+  .carHead { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .carHead b { font-size: 15px; font-weight: 800; color: #ffe6c2; }
+  .carHead span { font-size: 10px; opacity: 0.6; letter-spacing: 0.5px; }
+  .carBars { display: flex; flex-direction: column; gap: 3px; }
+  .carBar { height: 4px; border-radius: 3px; background: rgba(255,255,255,0.13); overflow: hidden; }
+  .carBar i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #ffb347, #ff7a2f); }
+  .carBlurb { font-size: 10px; line-height: 1.45; opacity: 0.72; }
   .card h1 { margin: 0 0 6px; font-size: 44px; letter-spacing: 1px; color: #ffe6c2; }
   .card h2 { margin: 0 0 16px; font-size: 15px; font-weight: 500; color: #f3c89a; opacity: 0.85; letter-spacing: 2px; }
   .stageListLabel { font-size: 12px; letter-spacing: 2px; color: #ffcf9c; opacity: 0.85; margin: 4px 0 8px; }
@@ -227,13 +249,56 @@
   .small { font-size: 12px; color: #d9b48d; opacity: 0.8; line-height: 1.5; }
   .hint { font-size: 12px; color: #ffcf94; opacity: 0; max-height: 0; overflow: hidden; transition: opacity 0.2s ease, max-height 0.2s ease; }
   .hint.show { opacity: 0.95; max-height: 40px; margin-top: 6px; }
-  .foot { margin-top: 18px; font-size: 12px; color: #d9b48d; opacity: 0.7; line-height: 1.6; }
+  .foot { margin-top: 18px; font-size: 12px; color: #d9b48d; opacity: 0.7; line-height: 1.6;
+    max-width: 100%; overflow-wrap: anywhere; }
+  .foot[dir="ltr"] { display: inline-block; }
   @media (max-width: 760px) {
     #speedWrap { width: 172px; height: 172px; }
     #speedValue { font-size: 38px; }
     #progressWrap { display: none; }
     #timeValue { font-size: 22px; }
     #rankValue { font-size: 34px; }
+  }
+
+  /* ---------- small viewports: the start panel must fit a laptop ---------- */
+  .overlay { overflow-y: auto; padding: 10px; }
+  .card { max-height: calc(100dvh - 20px); overflow-y: auto; overscroll-behavior: contain; }
+  @media (max-height: 820px) {
+    .card { padding: 18px 20px 16px; }
+    .card h1 { font-size: 30px; margin-bottom: 2px; }
+    .card h2 { font-size: 11px; margin-bottom: 8px; letter-spacing: 1.6px; }
+    .controls { margin: 8px 0 10px; font-size: 12px; gap: 3px 14px; }
+    kbd { font-size: 11px; padding: 0 5px; }
+    .stageListLabel { font-size: 10px; margin: 2px 0 5px; }
+    .stageList { gap: 7px; margin-bottom: 9px; }
+    .stageCard { padding: 8px 10px; gap: 1px; }
+    .stageCard b { font-size: 14px; }
+    .stageCard span { font-size: 10px; }
+    .carList { gap: 6px; margin-bottom: 4px; }
+    .carCard { padding: 6px 8px 7px; gap: 4px; }
+    .carHead b { font-size: 13px; }
+    .carHead span { font-size: 9px; }
+    .carBlurb { font-size: 9px; line-height: 1.3; }
+    .carLegend { font-size: 9px; margin-bottom: 8px; }
+    button { padding: 10px 26px; font-size: 17px; }
+    .foot { font-size: 10px; margin-top: 8px; }
+  }
+  @media (max-height: 700px) {
+    .card { padding: 12px 16px 12px; }
+    .card h1 { font-size: 22px; margin-bottom: 0; }
+    .card h2 { display: none; }
+    .controls { margin: 6px 0 8px; font-size: 11px; gap: 2px 12px; }
+    .stageListLabel { font-size: 9px; margin: 0 0 4px; }
+    .stageCard { padding: 6px 9px; }
+    .stageCard b { font-size: 12px; }
+    .stageCard span { font-size: 9px; }
+    .carCard { padding: 5px 7px 6px; gap: 3px; }
+    .carHead b { font-size: 12px; }
+    .carHead span { display: none; }
+    .carBlurb { font-size: 8.5px; line-height: 1.25; }
+    .carLegend { display: none; }
+    button { padding: 9px 24px; font-size: 16px; }
+    .foot { display: none; }
   }
 </style>
 </head>
@@ -313,9 +378,12 @@
     </div>
     <div class="stageListLabel">اختر المرحلة</div>
     <div id="stageList" class="stageList"></div>
+    <div class="stageListLabel">اختر السيارة</div>
+    <div id="carList" class="carList"></div>
+    <div class="carLegend">الأشرطة: السرعة · التماسك · التسارع</div>
     <button id="startBtn">ابدأ السباق</button>
     <div class="foot">طريق صحراوي بطول 5.2 كم · خمسة منافسين · أسرع طريق للفوز: خُد المنعطفات من الداخل</div>
-    <div class="foot" id="creditNote">3D car: “Rally Car” — CC0 1.0 — tevy.dev · ground textures: Poly Haven — CC0</div>
+    <div class="foot" id="creditNote" dir="ltr">5 cars: tevy.dev — CC0 1.0 · ground textures: Poly Haven — CC0 · three.js — MIT</div>
   </div>
 </div>
 
