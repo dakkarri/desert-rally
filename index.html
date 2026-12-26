@@ -145,6 +145,23 @@
   .card { width: min(92vw, 560px); padding: 30px 28px; text-align: center; }
   .card h1 { margin: 0 0 6px; font-size: 44px; letter-spacing: 1px; color: #ffe6c2; }
   .card h2 { margin: 0 0 16px; font-size: 15px; font-weight: 500; color: #f3c89a; opacity: 0.85; letter-spacing: 2px; }
+  .stageListLabel { font-size: 12px; letter-spacing: 2px; color: #ffcf9c; opacity: 0.85; margin: 4px 0 8px; }
+  .stageList { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+  .stageCard {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+    padding: 12px 14px; border-radius: 12px; cursor: pointer; text-align: right;
+    background: rgba(0,0,0,0.32); border: 1px solid rgba(255,214,160,0.20);
+    color: #f7e2c6; font-family: inherit; box-shadow: none;
+    transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+  }
+  .stageCard:hover { transform: none; border-color: rgba(255,200,140,0.55); box-shadow: none; }
+  .stageCard b { font-size: 17px; font-weight: 800; color: #ffe6c2; }
+  .stageCard span { font-size: 11px; opacity: 0.75; letter-spacing: 0.5px; }
+  .stageCard.sel {
+    background: linear-gradient(180deg, rgba(255,159,61,0.28), rgba(255,159,61,0.10));
+    border-color: rgba(255,180,90,0.85);
+    box-shadow: 0 0 18px rgba(255,150,50,0.25) inset;
+  }
   .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; margin: 18px 0 22px; font-size: 15px; color: #f7e2c6; }
   .controls div { display: flex; justify-content: space-between; gap: 10px; }
   .controls span:first-child { color: #ffcf94; font-weight: 700; }
@@ -292,6 +309,8 @@
       <div><span>نيترو</span><span><kbd>Shift</kbd></span></div>
       <div><span>إعادة</span><span><kbd>R</kbd></span></div>
     </div>
+    <div class="stageListLabel">اختر المرحلة</div>
+    <div id="stageList" class="stageList"></div>
     <button id="startBtn">ابدأ السباق</button>
     <div class="foot">طريق صحراوي بطول 5.2 كم · خمسة منافسين · أسرع طريق للفوز: خُد المنعطفات من الداخل</div>
     <div class="foot" id="creditNote">3D car: “Rally Car” — CC0 1.0 — tevy.dev · ground textures: Poly Haven — CC0</div>

@@ -5,11 +5,11 @@ import { mergeGeometries } from './BufferGeometryUtils.js';
 import { fbm2, clamp, smoothstep, mulberry32 } from './util.js';
 import { bannerTexture, crowdTexture } from './textures.js';
 import { createRoute } from './route.js';
-import { STAGES } from './stages.js';
+import { STAGES, stageById, resolveStageId } from './stages.js';
 
 // The active stage. Route shape (corners, hills, crests) comes from stage data in
 // stages.js, sampled once here so every system reads the same numbers.
-export const ACTIVE_STAGE = STAGES[0];
+export const ACTIVE_STAGE = stageById(resolveStageId());
 export const route = createRoute(ACTIVE_STAGE.route);
 
 export const STAGE_LENGTH = route.length;   // metres, z from 0 to STAGE_LENGTH

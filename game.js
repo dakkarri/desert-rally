@@ -1,6 +1,7 @@
 // Desert Rally 3D - main game loop.
 import * as THREE from './three.module.js';
-import { buildTrack, groundY, centreX, lateralOffset, collidersNear, STAGE_LENGTH, roadHeading } from './track.js';
+import { buildTrack, groundY, centreX, lateralOffset, collidersNear, STAGE_LENGTH, roadHeading, ACTIVE_STAGE } from './track.js';
+import { STAGES, saveStageId } from './stages.js';
 import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR } from './scenery.js';
 import { loadTextures } from './textures.js';
 import { Car, loadCarAssets } from './car.js';
@@ -89,6 +90,24 @@ loadCarAssets().then((tpl) => {
 
 // ---------- hud / state ----------
 const hud = new Hud();
+
+// ---------- stage select ----------
+const stageListEl = document.getElementById('stageList');
+if (stageListEl) {
+  for (const st of STAGES) {
+    const card = document.createElement('button');
+    card.className = 'stageCard' + (st.id === ACTIVE_STAGE.id ? ' sel' : '');
+    card.innerHTML = `<b>${st.name}</b><span>${(st.length / 1000).toFixed(1)} كم · ${st.subtitle || ''}</span>`;
+    card.addEventListener('click', () => {
+      if (st.id === ACTIVE_STAGE.id) return;
+      saveStageId(st.id);
+      location.reload();
+    });
+    stageListEl.appendChild(card);
+  }
+}
+const stageNameEl = document.getElementById('stageName');
+if (stageNameEl) stageNameEl.textContent = `${ACTIVE_STAGE.name} · ${(STAGE_LENGTH / 1000).toFixed(1)} كم`;
 const state = {
   phase: 'intro',      // intro | countdown | racing | finished
   time: 0,

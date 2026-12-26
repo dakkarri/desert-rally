@@ -43,9 +43,62 @@ export const STAGES = [
         { from: 3500, to: 5200, kind: 'dunes' }
       ]
     }
+  },
+  {
+    id: 'canyon',
+    name: 'وادي الصخر',
+    subtitle: 'ممرات ضيقة وجدران صخرية',
+    length: 4200,
+    biome: 'canyon',
+    sky: 'evening',
+    route: {
+      length: 4200,
+      baseY: 0,
+      corners: [
+        { at: 300, span: 200, peak: 0.0052 },
+        { at: 620, span: 220, peak: -0.0058 },
+        { at: 940, span: 180, peak: 0.0060 },
+        { at: 1260, span: 240, peak: -0.0050 },
+        { at: 1600, span: 200, peak: 0.0056 },
+        { at: 1950, span: 260, peak: -0.0044 },
+        { at: 2300, span: 200, peak: 0.0054 },
+        { at: 2650, span: 220, peak: -0.0052 },
+        { at: 3000, span: 240, peak: 0.0046 },
+        { at: 3350, span: 200, peak: -0.0056 },
+        { at: 3700, span: 260, peak: 0.0042 }
+      ],
+      hills: [
+        { at: 800, span: 700, amp: 8 },
+        { at: 1900, span: 800, amp: -6 },
+        { at: 2900, span: 700, amp: 10 }
+      ],
+      crests: [
+        { at: 1500, span: 200, amp: 4.6 },
+        { at: 3100, span: 200, amp: 4.0 }
+      ],
+      zones: [
+        { from: 0, to: 4200, kind: 'canyon' }
+      ]
+    }
   }
 ];
 
 export function stageById(id) {
   return STAGES.find((s) => s.id === id) || STAGES[0];
+}
+
+export const STAGE_KEY = 'desert-rally-stage';
+
+// Stage choice comes from ?stage= or the saved choice, so a stage is just data.
+export function resolveStageId() {
+  let wanted = null;
+  try { wanted = new URLSearchParams(location.search).get('stage'); } catch (e) { wanted = null; }
+  if (!wanted) {
+    try { wanted = localStorage.getItem(STAGE_KEY); } catch (e) { wanted = null; }
+  }
+  return STAGES.some((s) => s.id === wanted) ? wanted : STAGES[0].id;
+}
+
+export function saveStageId(id) {
+  try { localStorage.setItem(STAGE_KEY, id); } catch (e) { /* private mode */ }
 }
