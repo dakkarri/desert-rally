@@ -382,6 +382,12 @@ function updateCamera(dt) {
 
 // ---------- loop ----------
 let frames = 0, fpsTime = 0;
+// adaptive quality state
+let manualQuality = false;      // set when the player picks a level by hand
+let lowStreak = 0;              // consecutive slow windows
+let autoDrops = 0;              // automatic downgrades this session
+const bootAt = performance.now();
+let lastFps = 60;
 
 function step(dt) {
   if (state.phase === 'countdown') {
@@ -538,15 +544,31 @@ function tick(now) {
   frames++; fpsTime += dt;
   if (fpsTime > 2) {
     const fps = frames / fpsTime;
-    const pr = renderer.getPixelRatio();
-    if (FORCE_Q != null) { /* quality pinned for render checks */ }
-    else if (fps < 40) {
-      if (postfx.level > 1) setQuality(postfx.level - 1);
-      else if (pr > 1) renderer.setPixelRatio(Math.max(1, pr - 0.15));
-    } else if (fps > 58 && pr < Math.min(window.devicePixelRatio || 1, 1.5)) {
-      renderer.setPixelRatio(Math.min(pr + 0.1, 1.5));
-    }
+    lastFps = fps;
     frames = 0; fpsTime = 0;
+    const warm = (performance.now() - bootAt) < 4500;   // ignore shader/texture warm-up
+    const pr = renderer.getPixelRatio();
+    if (FORCE_Q != null || warm) {
+      // quality pinned for render checks, or still loading
+    } else if (manualQuality) {
+      // an explicit choice is never overridden; only a quiet hint is offered
+      const hint = document.getElementById('qualityHint');
+      if (hint) {
+        const slow = fps < 40;
+        hint.textContent = slow ? 'الإطارات ' + Math.round(fps) + ' — تقدر تنزل الجودة لو حابب' : '';
+        hint.classList.toggle('show', slow);
+      }
+    } else {
+      if (fps < 40) lowStreak++; else lowStreak = 0;
+      // three slow windows in a row (~6 s) before acting, and at most two auto drops
+      if (lowStreak >= 3 && autoDrops < 2) {
+        if (postfx.level > 1) { setQuality(postfx.level - 1); autoDrops++; }
+        else if (pr > 1) { renderer.setPixelRatio(Math.max(1, pr - 0.15)); autoDrops++; }
+        lowStreak = 0;
+      } else if (fps > 58 && pr < Math.min(window.devicePixelRatio || 1, 1.5)) {
+        renderer.setPixelRatio(Math.min(pr + 0.1, 1.5));
+      }
+    }
   }
 }
 
@@ -560,6 +582,7 @@ window.addEventListener('resize', () => {
 // ---------- graphics quality ----------
 function setQuality(level) {
   level = clamp(Math.round(level), 0, 3);
+  window.__qualityLevel = level;
   postfx.setLevel(level);
   dust.setIntensity(level === 0 ? 0.5 : (level === 1 ? 0.7 : 1));
   const sel = document.getElementById('qualitySel');
@@ -632,7 +655,11 @@ if (settingsEl) {
   musicVolEl.addEventListener('input', () => music.setVolume(parseInt(musicVolEl.value, 10) / 100));
   sfxToggle.addEventListener('change', () => { audio.init(); audio.setSfx(sfxToggle.checked); });
   const qualitySel = document.getElementById('qualitySel');
-  if (qualitySel) qualitySel.addEventListener('change', () => setQuality(parseInt(qualitySel.value, 10)));
+  if (qualitySel) qualitySel.addEventListener('change', () => {
+    manualQuality = true;
+    lowStreak = 0;
+    setQuality(parseInt(qualitySel.value, 10));
+  });
   sfxVolEl.addEventListener('input', () => { audio.init(); audio.setSfxVol(parseInt(sfxVolEl.value, 10) / 100); });
 }
 if (settingsEl && new URLSearchParams(location.search).has('settings')) { settingsEl.classList.remove('hidden'); }

@@ -225,6 +225,8 @@
   #playerWrap.on { height: 132px; }
   #playerWrap > div, #playerWrap > iframe { width: 100%; height: 132px; border: 0; border-radius: 10px; overflow: hidden; }
   .small { font-size: 12px; color: #d9b48d; opacity: 0.8; line-height: 1.5; }
+  .hint { font-size: 12px; color: #ffcf94; opacity: 0; max-height: 0; overflow: hidden; transition: opacity 0.2s ease, max-height 0.2s ease; }
+  .hint.show { opacity: 0.95; max-height: 40px; margin-top: 6px; }
   .foot { margin-top: 18px; font-size: 12px; color: #d9b48d; opacity: 0.7; line-height: 1.6; }
   @media (max-width: 760px) {
     #speedWrap { width: 172px; height: 172px; }
@@ -361,7 +363,8 @@
         <option value="0">بدون مؤثرات</option>
       </select>
     </div>
-    <div class="small">عالية: بلوم على الشمس والفرامل، أشعة شمس، ضبابية سرعة، اهتزاز حراري، فينييت. تنزل تلقائياً لو الفريمات قلت.</div>
+    <div class="small">عالية: بلوم على الشمس والفرامل، أشعة شمس، ضبابية سرعة، اهتزاز حراري، فينييت. اختيارك بيثبت؛ التنزيل التلقائي بيشتغل بس لو سبتها على الوضع التلقائي.</div>
+    <div id="qualityHint" class="hint"></div>
 
     <div class="setRow">
       <span class="setLabel">المؤثرات (محرك، هواء، ارتطام)</span>
