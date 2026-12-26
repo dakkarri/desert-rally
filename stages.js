@@ -80,6 +80,45 @@ export const STAGES = [
         { from: 0, to: 4200, kind: 'canyon' }
       ]
     }
+  },
+  {
+    id: 'night',
+    name: 'ليل الصحراء',
+    subtitle: 'سباق ليلي بأضواء أمامية',
+    length: 4800,
+    biome: 'desert',
+    sky: 'night',
+    route: {
+      length: 4800,
+      baseY: 0,
+      corners: [
+        { at: 380, span: 320, peak: 0.0032 },
+        { at: 760, span: 300, peak: -0.0040 },
+        { at: 1150, span: 260, peak: 0.0044 },
+        { at: 1520, span: 300, peak: -0.0036 },
+        { at: 1900, span: 340, peak: 0.0038 },
+        { at: 2300, span: 280, peak: -0.0042 },
+        { at: 2700, span: 320, peak: 0.0034 },
+        { at: 3100, span: 300, peak: -0.0030 },
+        { at: 3500, span: 280, peak: 0.0040 },
+        { at: 3950, span: 340, peak: -0.0032 },
+        { at: 4400, span: 300, peak: 0.0028 }
+      ],
+      hills: [
+        { at: 900, span: 900, amp: 8 },
+        { at: 2100, span: 1000, amp: -7 },
+        { at: 3300, span: 900, amp: 9 }
+      ],
+      crests: [
+        { at: 1600, span: 240, amp: 5.0 },
+        { at: 3600, span: 220, amp: 4.4 }
+      ],
+      zones: [
+        { from: 0, to: 1400, kind: 'dunes' },
+        { from: 1400, to: 2400, kind: 'oasis' },
+        { from: 2400, to: 4800, kind: 'dunes' }
+      ]
+    }
   }
 ];
 

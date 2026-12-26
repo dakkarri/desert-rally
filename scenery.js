@@ -12,7 +12,7 @@ export const FOG_COLOR = 0xe0a072;
 
 const SKY_FRAG = `
   uniform vec3 topColor, midColor, horizonColor, groundColor, sunColor, sunDir, hazeColor;
-  uniform float time, cloudAmount;
+  uniform float time, cloudAmount, sunPower;
   varying vec3 vDir;
 
   float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -44,10 +44,10 @@ const SKY_FRAG = `
     col = mix(col, hazeColor, band * 0.55);
 
     // sun disc + bloom halo
-    col += sunColor * pow(sd, 2200.0) * 14.0;
-    col += sunColor * pow(sd, 90.0) * 0.55;
-    col += sunColor * pow(sd, 8.0) * 0.16;
-    col += sunColor * pow(sd, 2.2) * 0.05;
+    col += sunColor * pow(sd, 2200.0) * 14.0 * sunPower;
+    col += sunColor * pow(sd, 90.0) * 0.55 * sunPower;
+    col += sunColor * pow(sd, 8.0) * 0.16 * sunPower;
+    col += sunColor * pow(sd, 2.2) * 0.05 * sunPower;
 
     // high cirrus, lit from below by the low sun
     if (h > 0.012) {
@@ -70,22 +70,44 @@ const SKY_VERT = `
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }`;
 
-function skyUniforms() {
+// Sky / light palettes. A stage picks one by name, so time of day is stage data.
+const SKY_MODES = {
+  evening: {
+    top: 0x14284f, mid: 0x6b5c8c, horizon: 0xff9d5c, ground: 0x6b432a, haze: 0xffcf9c,
+    sun: 0xffe0b4, sunPower: 1.0, cloud: 0.75, fog: 0xe0a072, fogDensity: 0.00165,
+    sunColor: 0xffbd85, sunIntensity: 4.4, hemiSky: 0xa8c4ff, hemiGround: 0xc98a52,
+    hemiIntensity: 0.75, ambient: 0x5a4a6a, ambientIntensity: 0.35, exposure: 1.02
+  },
+  night: {
+    top: 0x04070f, mid: 0x0b1730, horizon: 0x1d2b46, ground: 0x0a0d14, haze: 0x24344f,
+    sun: 0xbfd0ff, sunPower: 0.35, cloud: 0.28, fog: 0x101a2c, fogDensity: 0.0021,
+    sunColor: 0x9fb6ff, sunIntensity: 0.55, hemiSky: 0x1b2c50, hemiGround: 0x0d1018,
+    hemiIntensity: 0.40, ambient: 0x1a2642, ambientIntensity: 0.30, exposure: 1.35
+  }
+};
+
+export function skyPalette(mode) {
+  return SKY_MODES[mode] || SKY_MODES.evening;
+}
+
+function skyUniforms(mode = 'evening') {
+  const p = skyPalette(mode);
   return {
-    topColor: { value: new THREE.Color(0x14284f) },
-    midColor: { value: new THREE.Color(0x6b5c8c) },
-    horizonColor: { value: new THREE.Color(0xff9d5c) },
-    groundColor: { value: new THREE.Color(0x6b432a) },
-    hazeColor: { value: new THREE.Color(0xffcf9c) },
+    topColor: { value: new THREE.Color(p.top) },
+    midColor: { value: new THREE.Color(p.mid) },
+    horizonColor: { value: new THREE.Color(p.horizon) },
+    groundColor: { value: new THREE.Color(p.ground) },
+    hazeColor: { value: new THREE.Color(p.haze) },
     sunDir: { value: SUN_DIR.clone() },
-    sunColor: { value: new THREE.Color(0xffe0b4) },
+    sunColor: { value: new THREE.Color(p.sun) },
     time: { value: 0 },
-    cloudAmount: { value: 0.75 }
+    cloudAmount: { value: p.cloud },
+    sunPower: { value: p.sunPower }
   };
 }
 
-export function buildSky(scene) {
-  const uniforms = skyUniforms();
+export function buildSky(scene, mode = 'evening') {
+  const uniforms = skyUniforms(mode);
   const mat = new THREE.ShaderMaterial({
     uniforms,
     side: THREE.BackSide,
@@ -104,11 +126,11 @@ export function buildSky(scene) {
 
 // Pre-filtered environment for the car paint / glass reflections, rendered from the
 // same sky shader so reflections match the sky the player sees.
-export function buildEnvironment(renderer, skyMesh) {
+export function buildEnvironment(renderer, skyMesh, mode = 'evening') {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   const envScene = new THREE.Scene();
-  const uniforms = skyUniforms();
+  const uniforms = skyUniforms(mode);
   uniforms.time.value = 3.0;
   uniforms.cloudAmount.value = 0.85;
   const mat = new THREE.ShaderMaterial({
@@ -130,8 +152,9 @@ export function buildEnvironment(renderer, skyMesh) {
   return rt.texture;
 }
 
-export function buildLights(scene) {
-  const sun = new THREE.DirectionalLight(0xffbd85, 4.4);
+export function buildLights(scene, mode = 'evening') {
+  const pal = skyPalette(mode);
+  const sun = new THREE.DirectionalLight(pal.sunColor, pal.sunIntensity);
   sun.position.copy(SUN_DIR).multiplyScalar(260);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -146,9 +169,9 @@ export function buildLights(scene) {
   scene.add(sun);
   scene.add(sun.target);
 
-  const hemi = new THREE.HemisphereLight(0xa8c4ff, 0xc98a52, 0.75);
+  const hemi = new THREE.HemisphereLight(pal.hemiSky, pal.hemiGround, pal.hemiIntensity);
   scene.add(hemi);
-  const amb = new THREE.AmbientLight(0x5a4a6a, 0.35);
+  const amb = new THREE.AmbientLight(pal.ambient, pal.ambientIntensity);
   scene.add(amb);
   return { sun, hemi };
 }

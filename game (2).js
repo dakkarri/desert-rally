@@ -2,7 +2,7 @@
 import * as THREE from './three.module.js';
 import { buildTrack, groundY, centreX, lateralOffset, collidersNear, STAGE_LENGTH, roadHeading, ACTIVE_STAGE } from './track.js';
 import { STAGES, saveStageId } from './stages.js';
-import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR } from './scenery.js';
+import { buildSky, buildLights, buildScenery, Dust, SUN_DIR, buildEnvironment, FOG_COLOR, skyPalette } from './scenery.js';
 import { loadTextures } from './textures.js';
 import { Car, loadCarAssets } from './car.js';
 import { aiInput } from './ai.js';
@@ -25,8 +25,10 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
 
+const SKY_MODE = ACTIVE_STAGE.sky || 'evening';
+const skyPal = skyPalette(SKY_MODE);
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(FOG_COLOR, 0.00165);
+scene.fog = new THREE.FogExp2(skyPal.fog, skyPal.fogDensity);
 
 const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.4, 4000);
 
@@ -40,8 +42,8 @@ const music = new MusicPlayer(document.getElementById('playerHost'));
 // PBR maps (CC0, Poly Haven). Never throws: missing files fall back to flat materials.
 const tex = await loadTextures();
 
-const sky = buildSky(scene);
-const lights = buildLights(scene);
+const sky = buildSky(scene, SKY_MODE);
+const lights = buildLights(scene, SKY_MODE);
 // cool fill that follows the chase camera and only lights the cars (layer 1),
 // so the paint keeps a readable shape even when the sun is behind the car
 const carFill = new THREE.DirectionalLight(0x9fc2e8, 0.6);
@@ -53,7 +55,7 @@ postfx.setSize(window.innerWidth, window.innerHeight);
 const trackMeshes = buildTrack(scene, tex);
 buildScenery(scene, tex);
 const dust = new Dust(scene, 2200);
-const envMap = buildEnvironment(renderer, sky);
+const envMap = buildEnvironment(renderer, sky, SKY_MODE);
 scene.environment = envMap;
 
 // ---------- cars ----------
@@ -81,6 +83,23 @@ const opponents = START_SLOTS.map((slot, i) => {
   return car;
 });
 const cars = [player, ...opponents];
+
+// night stages: two headlights on the player (no shadows, so the shadow budget is unchanged)
+const headlights = [];
+if (SKY_MODE === 'night') {
+  for (const side of [-0.62, 0.62]) {
+    const beam = new THREE.SpotLight(0xfff0cf, 110, 130, 0.40, 0.7, 1.0);
+    beam.position.set(side, 0.78, 1.9);
+    beam.target.position.set(side * 1.9, -0.7, 46);
+    player.mesh.add(beam);
+    player.mesh.add(beam.target);
+    headlights.push(beam);
+  }
+  // a dim cool fill so the car itself is not a black shape at night
+  const fill = new THREE.PointLight(0x9fb6ff, 14, 16, 1.4);
+  fill.position.set(0, 3.4, -3.2);
+  player.mesh.add(fill);
+}
 const nitroFlames = cars.map((c) => createNitroFlames(c.mesh));
 
 loadCarAssets().then((tpl) => {
