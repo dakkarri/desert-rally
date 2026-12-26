@@ -1,6 +1,6 @@
 // Sky, sun, atmosphere, rocks, palms, mesas, dust.
 import * as THREE from './three.module.js';
-import { groundY, centreX, lateralOffset, STAGE_LENGTH, CORRIDOR, roadHeading, roadCurvature, zoneAt, addCollider, ROAD_HALF } from './track.js';
+import { groundY, centreX, lateralOffset, STAGE_LENGTH, CORRIDOR, roadHeading, roadCurvature, zoneAt, addCollider, ACTIVE_STAGE, ROAD_HALF } from './track.js';
 import { mulberry32, clamp } from './util.js';
 import { dustSprite, canvasTexture } from './textures.js';
 
@@ -8,7 +8,7 @@ import { dustSprite, canvasTexture } from './textures.js';
 // chase camera looks into long shadows.
 export const SUN_DIR = new THREE.Vector3(-0.52, 0.235, 0.82).normalize();
 export const SKY_HORIZON = 0xffa768;
-export const FOG_COLOR = 0xe0a072;
+
 
 const SKY_FRAG = `
   uniform vec3 topColor, midColor, horizonColor, groundColor, sunColor, sunDir, hazeColor;
@@ -90,6 +90,12 @@ export function skyPalette(mode) {
   return SKY_MODES[mode] || SKY_MODES.evening;
 }
 
+// The active stage decides the time of day; everything below defaults to it so a
+// stage can change the sky without touching the game loop.
+export const STAGE_SKY_MODE = (ACTIVE_STAGE && ACTIVE_STAGE.sky) || 'evening';
+export const FOG_COLOR = skyPalette(STAGE_SKY_MODE).fog;
+export const STAGE_EXPOSURE = skyPalette(STAGE_SKY_MODE).exposure;
+
 function skyUniforms(mode = 'evening') {
   const p = skyPalette(mode);
   return {
@@ -106,7 +112,7 @@ function skyUniforms(mode = 'evening') {
   };
 }
 
-export function buildSky(scene, mode = 'evening') {
+export function buildSky(scene, mode = STAGE_SKY_MODE) {
   const uniforms = skyUniforms(mode);
   const mat = new THREE.ShaderMaterial({
     uniforms,
@@ -126,7 +132,7 @@ export function buildSky(scene, mode = 'evening') {
 
 // Pre-filtered environment for the car paint / glass reflections, rendered from the
 // same sky shader so reflections match the sky the player sees.
-export function buildEnvironment(renderer, skyMesh, mode = 'evening') {
+export function buildEnvironment(renderer, skyMesh, mode = STAGE_SKY_MODE) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   const envScene = new THREE.Scene();
@@ -152,7 +158,7 @@ export function buildEnvironment(renderer, skyMesh, mode = 'evening') {
   return rt.texture;
 }
 
-export function buildLights(scene, mode = 'evening') {
+export function buildLights(scene, mode = STAGE_SKY_MODE) {
   const pal = skyPalette(mode);
   const sun = new THREE.DirectionalLight(pal.sunColor, pal.sunIntensity);
   sun.position.copy(SUN_DIR).multiplyScalar(260);

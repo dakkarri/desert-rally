@@ -2,6 +2,7 @@
 // Composite does the grade: ACES tonemap, sun shafts, bloom, horizon softening, edge
 // chromatic aberration, radial speed blur (only above ~150 km/h), vignette, film grain.
 import * as THREE from './three.module.js';
+import { STAGE_EXPOSURE } from './scenery.js';
 
 const QUAD_VERT = `
 varying vec2 vUv;
@@ -218,7 +219,7 @@ export class PostFX {
       uniforms: {
         tScene: { value: null }, tBloom: { value: null }, tRays: { value: null },
         resolution: { value: new THREE.Vector2(1, 1) },
-        bloomStrength: { value: 0.34 }, raysStrength: { value: 0.5 }, exposure: { value: 1.0 },
+        bloomStrength: { value: 0.34 }, raysStrength: { value: 0.5 }, exposure: { value: STAGE_EXPOSURE || 1.0 },
         speedBlur: { value: 0 }, vignette: { value: 0.5 }, grain: { value: 0.5 },
         shimmer: { value: 1 }, aberration: { value: 0.6 }, time: { value: 0 },
         horizonY: { value: 0.45 }, farSoften: { value: 0.5 }
@@ -352,7 +353,7 @@ export class PostFX {
     u.aberration.value = this.level >= 3 ? 0.45 : (this.level >= 2 ? 0.28 : 0.0);
     u.grain.value = this.level >= 3 ? 0.45 : 0.25;
     u.vignette.value = 0.52;
-    u.exposure.value = 1.02;
+    u.exposure.value = STAGE_EXPOSURE || 1.02;
     u.horizonY.value = opts.horizonY !== undefined ? opts.horizonY : 0.45;
     u.farSoften.value = this.level >= 3 ? 0.55 : (this.level >= 2 ? 0.3 : 0.0);
     this.blit(this.compositeMat, null);
